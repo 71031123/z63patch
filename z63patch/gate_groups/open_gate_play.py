@@ -32,7 +32,7 @@ The paused-movie preview 0x408250C8: hook z63h_pb_preview_g10 at the shared site
 sites, G7's records): G7 reads the play latch at G10 state +0x38 (R-PLAY-1 (b)); with G7 absent
 the fit of an open-gate clip stays stock (display only).
 The FX icon needs no hook (old layout finding)."""
-from . import Code, Shared, bl_word
+from . import Code, Shared, bl_word, TARGET
 
 SETUP, ATTR, CLASS, CLASS_T, FILM, FILM_TABLE = 0x40747DBC, 0x406F065C, 0x407E0558, 0x407E05E4, 0x407E9A04, 0x408088AC
 LOOKUP, RELEASE, KIND = 0x4081F9DC, 0x408A9258, 0x40808BE8
@@ -47,6 +47,9 @@ LATCH = 0x38                       # G10 state offset of the u64 play latch (+0x
 STOCK_CALLS = {'stock_og_pb_setup': SETUP, 'stock_og_pb_attr': ATTR, 'stock_og_pb_class': CLASS,
                'stock_og_pb_class_t': CLASS_T, 'stock_og_pb_table': FILM_TABLE, 'stock_og_pb_lookup': LOOKUP,
                'stock_og_pb_release': RELEASE, 'stock_og_pb_kind': KIND}
+if TARGET == 'c200':
+    STOCK_CALLS['stock_og_pb_dims'] = 0x40CF941C
+    STOCK_CALLS['stock_og_pb_rescase'] = 0x40D04D78
 
 
 def _records():
@@ -69,6 +72,13 @@ def _records():
             '(old site 0x407E05E4)')
     add(FILM_SITE, FILM_TABLE, 'g10_pb_film', 'film classifier table call: bl 0x408088AC -> bl g10_pb_film (an open-gate N-RAW '
         'record gets class 3 / 4 through the stock dims compares: x0 0, w19 low half the stock twin height; old site 0x407E9A44)')
+    if TARGET == 'c200':
+        for at in (0x40CF8348, 0x40CF93BC):
+            add(at, 0x40CF941C, 'g10_pb_dims', 'C2.00 playback dims call: bl 0x40CF941C -> bl g10_pb_dims '
+                '(H.265 3840x2560 playback height 2160 -> 2560 at 0xa032e447e)', stores=True)
+        for at in (0x40CFAB9C, 0x40CFBDC8):
+            add(at, 0x40D04D78, 'g10_pb_rescase', 'C2.00 playback res_case call: bl 0x40D04D78 -> bl g10_pb_rescase '
+                '(H.265 3840x2560 -> res_case 2 instead of 1080p fallback 3)')
     return tuple(out)
 
 

@@ -42,6 +42,9 @@ u64 stock_og_nctg_height(u64,u64,u64,u64,u64,u64,u64,u64);  /* 0x40706FA8 NCTG h
 u64 stock_og_nctg_proxy(u64,u64,u64,u64,u64,u64,u64,u64);   /* 0x40707404 NCTG proxy main-size writer */
 u64 stock_og_nctg_crop(u64,u64,u64,u64,u64,u64,u64,u64);    /* 0x40707D28 NCTG crop tag getter */
 u64 stock_og_sps(u64,u64,u64,u64,u64,u64,u64,u64);          /* 0x40CEF168 avcC sample-entry writer */
+#ifdef Z63_TARGET_C200
+u64 stock_og_mov_dims(u64,u64,u64,u64,u64,u64,u64,u64);     /* 0x40CF5204 MOV ctx+0x518/+0x51c writer */
+#endif
 
 static u32 og_rec_kind(u64 p){return og_plan_kind(p);}
 static inline u32 rb8(u64 a){return *(volatile const u8 *)(uintptr_t)a;}
@@ -160,12 +163,22 @@ u64 g10_nctg_height(OG_ARGS) {
     u32 flag=1,mode=0;
     if(ph&&a0&&a1){flag=rb8(a0+0xec);mode=z63g_ld32(a0+0xc);}
     u64 result=stock_og_nctg_height(OG_PASS);
+#ifdef Z63_TARGET_C200
+    if(!ph||!a0||!a1||flag||(u32)result!=1u||(mode!=6u&&mode!=4u&&mode!=2u))return result;
+    u32 k=og_rec_kind(p);
+    if(!k)return result;
+    u32 done=0;
+    if(k==6u&&mode==6u&&og_ld16(a1+0xa6)==3402u){*(volatile u16 *)(uintptr_t)(a1+0xa6)=4032;done=6;}
+    else if(k==4u&&mode==4u&&og_ld16(a1+0xa6)==2268u){*(volatile u16 *)(uintptr_t)(a1+0xa6)=2688;done=4;}
+    else if(k==2u&&mode==2u&&og_ld16(a1+0xa6)==2160u){*(volatile u16 *)(uintptr_t)(a1+0xa6)=2560;done=2;}
+#else
     if(!ph||!a0||!a1||flag||(u32)result!=1u||(mode!=6u&&mode!=4u))return result;
     u32 k=og_rec_kind(p);
     if(!k)return result;
     u32 done=0;
     if(k==6u&&mode==6u&&og_ld16(a1+0xa6)==3402u){*(volatile u16 *)(uintptr_t)(a1+0xa6)=4032;done=6;}
     else if(k==4u&&mode==4u&&og_ld16(a1+0xa6)==2268u){*(volatile u16 *)(uintptr_t)(a1+0xa6)=2688;done=4;}
+#endif
     og_put8(p,OG_REC_HEIGHT,done);
     return result;
 }
@@ -243,3 +256,19 @@ u64 g10_proxy_sps(OG_ARGS) {
     }
     return stock_og_sps(a0,sps,a2,a3,a4,a5,a6,a7);
 }
+#ifdef Z63_TARGET_C200
+/* ---- 2.7b MOV writer dimensions (hvc1 sample entry + tkhd box) ----
+ * BL 0x40CF40C4 -> 0x40CF5204(ctx, param_2): copies (w, h) into ctx+0x518/+0x51c, which feeds both
+ * FUN_40CEF574 (hvc1) and FUN_40CF0C5C (tkhd). For H.265 4K 3:2 Open Gate (k==2), rewrite 3840x2160
+ * to 3840x2560 once at writer open (latched on ctx). */
+u64 g10_mov_dims(OG_ARGS) {
+    u64 p=z63g_page();
+    u32 ph=p?z63g_phase(p,G10):0;
+    u64 result=stock_og_mov_dims(OG_PASS);
+    if(!ph||!a0||(u32)result==3u)return result;
+    if(og_rec_kind(p)==2u&&z63g_ld32(a0+0x518u)==3840u&&z63g_ld32(a0+0x51cu)==2160u) {
+        *(volatile u32 *)(uintptr_t)(a0+0x51cu)=2560u;
+    }
+    return result;
+}
+#endif

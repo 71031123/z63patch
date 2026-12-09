@@ -29,4 +29,5 @@
 #endif
 uint32_t z63h_prores_copy_g4(uint64_t page,uint32_t phase,void *request,void *row,uint32_t applied);   /* role copy */
 uint32_t z63h_prores_copy_g10(uint64_t page,uint32_t phase,void *request,void *row,uint32_t applied);   /* role copy */
+uint32_t z63h_prores_copy_g15(uint64_t page,uint32_t phase,void *request,void *row,uint32_t applied);   /* role copy */
 #endif

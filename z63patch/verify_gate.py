@@ -76,6 +76,7 @@ the S1-S6 verifier's decoders (z63patch/verify_arm_time.py) and the group declar
 """
 import hashlib
 import json
+import os
 import struct
 import zlib
 from pathlib import Path
@@ -83,7 +84,8 @@ from pathlib import Path
 from . import verify_arm_time as V
 from . import gate_groups as GG
 
-UPDATE_CLIENT = 0xA04073C70   # guard v2 reads it: nonzero -> stock poll
+TARGET = os.environ.get('Z63_TARGET', 'c201')
+UPDATE_CLIENT = 0xA0406FC60 if TARGET == 'c200' else 0xA04073C70   # guard v2 reads it: nonzero -> stock poll
 
 ROOT = Path(__file__).resolve().parents[1]
 need, off, word, sx, Reject = V.need, V.off, V.word, V.sx, V.Reject
@@ -104,18 +106,35 @@ LDAR_X = 0xC8DFFC00
 # feature-state offsets, the owner-approved clone ranges with their stock hashes, the text-slot
 # entry points whose slot argument (w1) is checked.
 STATE_REGISTRY = {2: (0x840, 112), 4: (0x8B0, 8), 6: (0x9A0, 8), 7: (0x8B8, 16), 8: (0x9A8, 8), 9: (0x8C8, 8), 10: (0x8D0, 64),
-                  11: (0x920, 128)}
-CLONES = {(0x4111CD60, 0x4111D480): 'e1cda0f085445bd4d1a66b8f0ea6afe1ebe459103d7d6f0599a846e5e7a56142',
-          (0x4111D618, 0x4111DF4C): '380ad0ac564ad841d4aa1e7a7c0f88a328734a978d10669491023433180ced51'}
+                  11: (0x920, 128), 14: (0x910, 8), 15: (0x918, 8)}
+CLONES = ({(0x4111C788, 0x4111CEA8): 'abbe597d37a053a99f85fa2d64bd5f324b5ff5b8a4c0ae2e9502aec2dcd6a16a',
+           (0x4111D040, 0x4111D974): 'b9af665932746ba6b9d58ba464e54c70a333ae55bb91307e64860bd232e98b4a',
+           (0x41134C74, 0x411353F4): 'c635d2f7af1bddb2b11527e9c8ec69a7f0089d3c3bffe68e2eb754ccf500a610'}
+          if TARGET == 'c200' else
+          {(0x4111CD60, 0x4111D480): 'e1cda0f085445bd4d1a66b8f0ea6afe1ebe459103d7d6f0599a846e5e7a56142',
+           (0x4111D618, 0x4111DF4C): '380ad0ac564ad841d4aa1e7a7c0f88a328734a978d10669491023433180ced51',
+           (0x4113524C, 0x411359CC): '1c784644087de643404c0554b61944525c5aa8a076f9d8d6926ebbf4cae71c6b'})
 TEXT_CALLS = {0x404066C8: 'TEXT_STORE(text, slot, style)', 0x4040A1AC: 'TEXT_BIND(widget, slot)'}
 # The two pinned deny words (stock B word -> its target), held here independently of the
 # builder; the deny routine's status and code.
-UPDATE_DENY = {0x410143EC: 0x41014ED4, 0x4101442C: 0x4101557C}
+UPDATE_DENY = ({0x410142C4: 0x41014DAC, 0x41014304: 0x41015364}
+               if TARGET == 'c200' else {0x410143EC: 0x41014ED4, 0x4101442C: 0x4101557C})
 UPDATE_DENIED = 2
 DENY_CODE = (0x52800000 | UPDATE_DENIED << 5, 0xD65F03C0)          # mov w0, #2; ret
 F_PIN = 4
 # No record (code or data, any width) may touch these, the two deny words excepted.
-UPDATE_DENY_LIST = ((0x41013000, 0x4101E300, 'protected range'),
+UPDATE_DENY_LIST = ((0x41012ED8, 0x4101E0E8, 'protected range'),
+                    (0x40CA8000, 0x40CA9000, 'protected range'),
+                    (0xA02BDA000, 0xA02BDD021, 'protected range'),
+                    (0xA0298B870, 0xA0298B878, 'protected range'),
+                    (0xA02E726A0, 0xA02E726B0, 'protected range'),
+                    (0xA03050D40, 0xA03050E40, 'protected range'),
+                    (0xA03437C18, 0xA03437C40, 'protected range'),
+                    (0xA0406F9B8, 0xA04072BF0, 'protected range'),
+                    (0xA02FB07F8, 0xA02FB0800, 'protected range'),
+                    (0xA0305121C, 0xA03051220, 'protected range'),
+                    (0xA04F08008, 0xA04F08010, 'protected range')) if TARGET == 'c200' else (
+                    (0x41013000, 0x4101E300, 'protected range'),
                     (0x40CA8000, 0x40CA9000, 'protected range'),
                     (0xA02BDE000, 0xA02BE1028, 'protected range'),
                     (0xA0298B870, 0xA0298B878, 'protected range'),
@@ -137,16 +156,28 @@ QM_CLASSES_VERIFIED = {7, 0x0A}
 GUI_VERIFIED = dict(object=0xA0282E8C8, self=0xA0282EF28, hold=0xA0282EF48, app=0xA0282EF90)
 # The words are not stored; the verifier keeps its own site list and digest
 # (SHA-256 of the tag, then per site: address u64, 4 u32, stock word) and recomputes it from stock.
-GUI_SITES_VERIFIED = (0x40D59224, 0x40D59228, 0x40D5922C, 0x40D59230, 0x40D59234, 0x40D5A694, 0x40D5A628, 0x40D5A630,
+GUI_SITES_VERIFIED = (0x40D59214, 0x40D59218, 0x40D5921C, 0x40D59220, 0x40D59224, 0x40D5A684, 0x40D5A618, 0x40D5A620,
+                      0x40D5A940, 0x40D5D434, 0x40D5D438, 0x40D5B360, 0x40D5B364) if TARGET == 'c200' else (
+                      0x40D59224, 0x40D59228, 0x40D5922C, 0x40D59230, 0x40D59234, 0x40D5A694, 0x40D5A628, 0x40D5A630,
                       0x40D5A950, 0x40D5D444, 0x40D5D448, 0x40D5B370, 0x40D5B374)
-GUI_DIGEST_VERIFIED = '0d05e11dff781987f65c7d562ad8bc346c8f82ead7282808d45faad672129379'
+GUI_DIGEST_VERIFIED = ('83074ea563fc3eb77f5bacba12a31a0500224e875d888f1bbdc517902011d4d9'
+                       if TARGET == 'c200' else
+                       '0d05e11dff781987f65c7d562ad8bc346c8f82ead7282808d45faad672129379')
 
 
 def recipe(stage):
-    return json.loads((ROOT / 'profiles' / f'z6iii-c201-arm-time-{stage}-recipe.json').read_text())
+    return json.loads((ROOT / 'profiles' / f'z6iii-{TARGET}-arm-time-{stage}-recipe.json').read_text())
 
 
-FLASH_FIXED = ((0xA02BDE000, 0xA02BE1000, 'protected range'),
+FLASH_FIXED = ((0xA02BDA000, 0xA02BDD000, 'protected range'),
+               (0x455CB000, 0x455CE000, 'protected range'),
+               (0x40CA8220, 0x40CA8BDC, 'protected range'),
+               (0x40D72E04, 0x40D72F5C, 'protected range'),
+               (0x40D759A4, 0x40D76EF8, 'protected range'),
+               (0x40C07EB8, 0x40C080B4, 'protected range'),
+               (0x410DE830, 0x410DE860, 'protected range'),
+               (0x41012ED8, 0x4101E0E8, 'protected range')) if TARGET == 'c200' else (
+               (0xA02BDE000, 0xA02BE1000, 'protected range'),
                (0x455CB000, 0x455CE000, 'protected range'),
                (0x40CA8220, 0x40CA8BDC, 'protected range'),
                (0x40D72E14, 0x40D72F6C, 'protected range'),
@@ -154,6 +185,7 @@ FLASH_FIXED = ((0xA02BDE000, 0xA02BE1000, 'protected range'),
                (0x40C07EB8, 0x40C080B4, 'protected range'),
                (0x410DEE08, 0x410DEE38, 'protected range'),
                (0x41013000, 0x4101E300, 'protected range'))
+FLASH_RAM_LO, FLASH_RAM_HI = (0xA02BDA000, 0xA02BDD000) if TARGET == 'c200' else (0xA02BDE000, 0xA02BE1000)
 VENEER = struct.pack('<IIII', 0x58000090, 0x10000011, 0x8B110210, 0xD61F0200)   # ldr x16,lit; adr x17; add; br x16
 REACH_LIMIT = 300000
 _FLASH = {}
@@ -166,7 +198,7 @@ def flash_routines(stock):
         i = stock.find(VENEER)
         while i >= 0:
             t = (i + 4 + V.BASE + struct.unpack_from('<Q', stock, i + 16)[0]) & (1 << 64) - 1
-            if 0xA02BDE000 <= t < 0xA02BE1000:
+            if FLASH_RAM_LO <= t < FLASH_RAM_HI:
                 ven[i + V.BASE] = t
             i = stock.find(VENEER, i + 4)
         _FLASH['v'] = ven
@@ -482,7 +514,7 @@ def _group_wrapper(code, base, entry, allowed, tails, name, stores, first_access
                 tails=sorted(hex(t) for _, t in used), plain_stores=len(plain)), pcs_all, ext | {t for _, t in used}
 
 
-PASS_CAP_TABLES = {'og_budget_cap': (0xA02B1453C, 0x24)}     # R-G10-2: the stock factor table (9 words)
+PASS_CAP_TABLES = {'og_budget_cap': (0xA02B0F8AC if TARGET == 'c200' else 0xA02B1453C, 0x24)}     # R-G10-2: the stock factor table (9 words)
 
 
 def _pass_cap(code, base, va, name, table):
@@ -619,6 +651,10 @@ def verify(stock, candidate, stage, *, recipe_data=None, pinned=True, extra=()):
     need(len(set(names)) == len(names) and all(n in declared for n in names), f'composition {names} names undeclared groups')
     groups = sorted((declared[n] for n in names), key=lambda g: g.id)
     need(not any(g.test_only for g in groups) or extra, 'a test-only group in a recipe')
+    try:
+        GG.check_record_format(groups)
+    except ValueError as e:
+        raise Reject(f'declarations: {e}')
     ids = {g.id for g in groups}
     for g in groups:
         need(set(g.requires) <= ids, f'{g.name}: dependencies {sorted(set(g.requires) - ids)} not composed')
@@ -761,7 +797,7 @@ def verify(stock, candidate, stage, *, recipe_data=None, pinned=True, extra=()):
                  f'{where}: deny record new value is not b z63_update_denied')
             owner = ('deny', address)
         elif kind == 3:
-            need(i == 0 and cls == 'D' and address == V.ITEMS_POINTER and old == 0x43CB3868 and new == 0 and gm == 1, f'{where}: page record')
+            need(i == 0 and cls == 'D' and address == V.ITEMS_POINTER and old == (0x43CB31E8 if TARGET == 'c200' else 0x43CB3868) and new == 0 and gm == 1, f'{where}: page record')
             need((cset, rank, wclass, flags, tx) == (1, 1, 0, 1, 0), f'{where}: the page record is the video-menu set, rank 1, under Q')
             owner = 'page'
         elif gm == 1:
@@ -793,7 +829,7 @@ def verify(stock, candidate, stage, *, recipe_data=None, pinned=True, extra=()):
                 want = sum(1 << gid for gid, _, _ in contributors[site.name])
                 need(gm == want, f'{where}: contributor mask {gm:#x}, not {want:#x}')
                 need(kind == KIND[site.kind] and cls == site.cls and wclass == WC[site.wrapper] and old == site_old and not tx
-                     and flags == (1 if site.needs_q else 0) and rank == site.rank, f'{where}: site {site.name} fields')
+                     and flags == (1 if site.needs_q else 0) and rank == site.rank_of(address), f'{where}: site {site.name} fields')
                 adapter = core_sym.get(site.adapter)
                 need(adapter is not None and LO <= adapter < LO + n, f'{where}: adapter {site.adapter} not in the core')
                 op = 0x94000000 if site.link else 0x14000000
@@ -893,6 +929,9 @@ def verify(stock, candidate, stage, *, recipe_data=None, pinned=True, extra=()):
     for name, va in caps.items():
         need(va is not None, f'{name}: pass cap missing')
     hooks |= set(caps.values())
+    for g in groups:
+        if g.id == 15 and 'z63_g15_poll' in gsym[g.name]:
+            hooks.add(gsym[g.name]['z63_g15_poll'])
     external = {t for _, t in calls if t is None or not LO <= t < LO + n}
     need(external <= set(core_calls) | hooks, f'core calls outside the allowlist: {sorted(hex(t) if t else str(t) for t in external - set(core_calls) - hooks)}')
     # Calls that stand in for the call a record replaces: the thunks' callees, the poll, each
@@ -1143,6 +1182,9 @@ def verify(stock, candidate, stage, *, recipe_data=None, pinned=True, extra=()):
         need(not probs, f'{name}: {probs}')
         # (and the composed groups' restore callbacks, which the card-detect task calls in a restore pass)
         cb = set(restore_cbs.values()) | set(publish_cbs.values()) | set(break_cbs.values())
+        for g in groups:
+            if g.id == 15 and 'z63_g15_poll' in gsym[g.name]:
+                cb.add(gsym[g.name]['z63_g15_poll'])
         need(ext <= set(core_calls) | cb, f'{name}: calls {sorted(hex(x) for x in ext - set(core_calls) - cb)} outside the allowlist')
         need(bound <= CARD_STACK, f'{name}: card-detect stack bound {bound} above {CARD_STACK}')
         card[name] = bound

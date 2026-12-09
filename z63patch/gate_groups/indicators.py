@@ -30,7 +30,7 @@ dependency on G2 (it reads the core's published word and the type byte); it maps
 owner (G4 for ProRes, G5 for H.265) is LIVE or DRAINING and is inert otherwise."""
 import dataclasses
 
-from . import Group, Code, Derived, imenu_terms, bl_word, b_word
+from . import Group, Code, Derived, imenu_terms, bl_word, b_word, TARGET
 from . import open_gate_entries as _ENT
 
 # G10 ENT row label 'mark' (open_gate_entries): six more extension ids 0x7019..0x701E, rows
@@ -50,17 +50,20 @@ SETTER_SITES = ((0x4040A1E0, bl_word(0x4040A1E0, SETTER), True, 'BL in TEXT_BIND
                 (0x4040A248, bl_word(0x4040A248, SETTER), True, 'BL in 0x4040A210'),
                 (0x40409F54, b_word(0x40409F54, SETTER), False, 'tail B in 0x40409F44'))
 EXT_TABLE, EXT_IDS = 0x401AC000, 31 if ENT_MARK else 25
-VALUE_SLOT = 0xA02FC0D78     # filled by 0x402F6814 from the provider record 0x42B6C1B0 (+0x10)
+VALUE_SLOT = 0xA02FBCD78 if TARGET == 'c200' else 0xA02FC0D78     # filled by 0x402F6814 from the provider record 0x42B6C1B0 (+0x10)
 # The value reader's consumers: (BL site, stock word, stock callee, symbol, kind source)
 VALUE_SITES = tuple((at, bl_word(at, callee), callee, sym, src) for at, callee, sym, src in (
     (0x402F844C, 0x402F9140, 'z63_g3_value_f1', 'w21'),
     (0x402F87DC, 0x402F92F8, 'z63_g3_value_f2', '[x21+4]')))
 VALUE_BLR = (0x402F8424, 0x402F8794)   # the two blr through the slot
+_MENU_DRAW_SITE = 0x405963C8 if TARGET == 'c200' else 0x4059652C
+_LV_SITE, _LV_TARGET = (0x40430A10, 0x4043590C) if TARGET == 'c200' else (0x40430A18, 0x40435914)
+_IMENU_SITE = 0x404EDB7C if TARGET == 'c200' else 0x404EDCDC
 
 _readers = tuple(
     Code(address=at, old=old, symbol=sym, link=True, cls='S', wrapper='S',
          set='icons', rank=1 + k, needs_q=False, stores=True, lookup=False,
-         purpose=f'value reader consumer {k + 1}/2: bl {callee:#x} -> bl {sym} (after the blr through 0xA02FC0D78: an '
+         purpose=f'value reader consumer {k + 1}/2: bl {callee:#x} -> bl {sym} (after the blr through {VALUE_SLOT:#x}: an '
                  'extension id gets the extension table\'s bytes/png in sp+0x28/sp+0x20, then tail b to the stock callee)')
     for k, (at, old, callee, sym, _) in enumerate(VALUE_SITES)
 ) + tuple(
@@ -70,13 +73,13 @@ _readers = tuple(
                  'extension table, else tail b 0x40339A60)')
     for k, (at, old) in enumerate(INDEX_SITES))
 _producers = (
-    Code(address=0x4059652C, old=bl_word(0x4059652C, 0x4040A1AC), symbol='z63_g3_menu_draw_entry', link=True, cls='C', wrapper='C',
+    Code(address=_MENU_DRAW_SITE, old=bl_word(_MENU_DRAW_SITE, 0x4040A1AC), symbol='z63_g3_menu_draw_entry', link=True, cls='C', wrapper='C',
          set='icons', rank=7, needs_q=False,
          purpose='recording-menu frame-size row: bl TEXT_BIND 0x4040A1AC -> bl z63_g3_menu_draw_entry (file type from w25)'),
-    Code(address=0x40430A18, old=b_word(0x40430A18, 0x40435914), symbol='z63_g3_lv_icons', link=False, cls='C', wrapper='C',
+    Code(address=_LV_SITE, old=b_word(_LV_SITE, _LV_TARGET), symbol='z63_g3_lv_icons', link=False, cls='C', wrapper='C',
          set='icons', rank=8, needs_q=False,
-         purpose='live-view frame-size owner tail: b 0x40435914 -> b z63_g3_lv_icons (fill w3, outline w4)'),
-    Code(address=0x404EDCDC, old=bl_word(0x404EDCDC, 0x40409F44), symbol='z63_g3_imenu_icon', link=True, cls='C', wrapper='C',
+         purpose=f'live-view frame-size owner tail: b {_LV_TARGET:#x} -> b z63_g3_lv_icons (fill w3, outline w4)'),
+    Code(address=_IMENU_SITE, old=bl_word(_IMENU_SITE, 0x40409F44), symbol='z63_g3_imenu_icon', link=True, cls='C', wrapper='C',
          set='icons', rank=9, needs_q=False,
          purpose='i-menu tile: bl 0x40409F44 -> bl z63_g3_imenu_icon (kind 1 numbers, fill set)'),
 ) + tuple(
@@ -91,7 +94,7 @@ GROUP = Group(
     slot=(0x401BC000, 0x401BF000),
     records=_readers + _producers,
     requires=(),
-    stock_calls={'stock_icon_index': INDEX_READER, 'stock_value_f1': VALUE_SITES[0][2], 'stock_value_f2': VALUE_SITES[1][2], 'stock_text_bind': 0x4040A1AC, 'stock_lv_icons': 0x40435914,
+    stock_calls={'stock_icon_index': INDEX_READER, 'stock_value_f1': VALUE_SITES[0][2], 'stock_value_f2': VALUE_SITES[1][2], 'stock_text_bind': 0x4040A1AC, 'stock_lv_icons': _LV_TARGET,
                  'stock_imenu_icon': 0x40409F44, 'stock_setter': 0x40331D04},
     defines=('-fno-jump-tables',) + ((f'-DZ63_G3_EXT={EXT_IDS}',) if ENT_MARK else ()),   # no indirect branch from the pair tables
     install_needs_q=True,               # kept from the entry-record layout (every record is a B/BL word)
@@ -120,3 +123,5 @@ def _mark_variant():
 
 
 VARIANTS = () if ENT_MARK else (_mark_variant(),)
+from . import all2_variant as _all2_variant   # noqa: E402
+VARIANTS += (_all2_variant(GROUP),)

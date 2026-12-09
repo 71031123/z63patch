@@ -12,12 +12,18 @@
 #
 """Immutable input checks and explicit nonoverlapping edit accounting."""
 import hashlib
+import os
 import struct
 
+TARGET = os.environ.get('Z63_TARGET', 'c201')
 BASE = 0x40160000
-DATA_OFFSET, DATA_VA, DATA_BYTES = 0x5095000, 0xA02808000, 0x3D9028
 MAIN_BYTES = 88830365
-MAIN_SHA256 = '236bbd874e0942fd91fb54a99af456f4ebcc0fd966af930753c43efd1839fe87'
+if TARGET == 'c200':
+    DATA_OFFSET, DATA_VA, DATA_BYTES = 0x5099000, 0xA02808000, 0x3D5021
+    MAIN_SHA256 = '17839bc16165b28e2043cee5ddd50cfd64020688118530b78fd146ddaa68059e'
+else:
+    DATA_OFFSET, DATA_VA, DATA_BYTES = 0x5095000, 0xA02808000, 0x3D9028
+    MAIN_SHA256 = '236bbd874e0942fd91fb54a99af456f4ebcc0fd966af930753c43efd1839fe87'
 
 
 def require(ok, reason):

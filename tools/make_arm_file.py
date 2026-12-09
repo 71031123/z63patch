@@ -37,10 +37,13 @@ NAME = 'Z63ARM.BIN'
 STAGE = 's7-all'          # the gate stage of the package recipe arm-time-all
 
 
-def arm_file():
-    """The 64-byte arm file of the deliverable recipe, with every group of the build selected."""
-    stage = STAGE
-    recipe = json.loads((ROOT / 'profiles' / f'z6iii-c201-arm-time-{stage}-recipe.json').read_text())
+def arm_file(target='c201', stage=STAGE, manifest_path=None):
+    """The 64-byte arm file of the deliverable recipe (or an explicit build manifest.json)."""
+    if manifest_path is not None:
+        m = json.loads(Path(manifest_path).read_text())
+        rec = gate.recipe(m) if 'edits' in m and 'status' not in m else m
+        return gate.arm_file(rec), rec['header']['build_id']
+    recipe = json.loads((ROOT / 'profiles' / f'z6iii-{target}-arm-time-{stage}-recipe.json').read_text())
     if recipe.get('status') != 'DO_NOT_FLASH' or recipe.get('stage') != stage:
         raise ValueError('the reviewed recipe in profiles/ is not the expected one')
     return gate.arm_file(recipe), recipe['header']['build_id']
@@ -49,9 +52,12 @@ def arm_file():
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     p.add_argument('--output', type=Path, required=True, help=f'where to write the file; on the card it must be named {NAME}')
+    p.add_argument('--target', choices=('c201', 'c200'), default='c201')
+    p.add_argument('--stage', default=STAGE)
+    p.add_argument('--manifest', type=Path, help='build manifest.json to derive build_id and group mask from')
     a = p.parse_args(argv)
     try:
-        data, build_id = arm_file()
+        data, build_id = arm_file(target=a.target, stage=a.stage, manifest_path=a.manifest)
         if a.output.exists() or a.output.is_symlink():
             raise ValueError('output already exists')
         with a.output.open('xb') as f:

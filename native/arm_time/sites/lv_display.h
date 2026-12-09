@@ -28,4 +28,5 @@
 #endif
 void z63h_lv_display_g9(uint64_t page,uint32_t phase,void *self,uint32_t flag);   /* role pre */
 void z63h_lv_display_g10(uint64_t page,uint32_t phase,void *self,uint32_t flag,uint64_t result);   /* role post */
+void z63h_lv_display_g15(uint64_t page,uint32_t phase,void *self,uint32_t flag,uint64_t result);   /* role post */
 #endif

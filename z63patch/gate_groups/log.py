@@ -62,7 +62,7 @@ follows the anchor either way). Both are on the emulator watch list (README sect
 """
 import dataclasses
 
-from . import Group, Code, Data, Asset, Derived, Clone, Patch, bl_word, GATE_LOG_ICONS
+from . import Group, Code, Data, Asset, Derived, Clone, Patch, bl_word, GATE_LOG_ICONS, TARGET
 
 
 def b_word(at, target):
@@ -71,16 +71,39 @@ def b_word(at, target):
 STAGES = {'s7-log': ('marker', 'menu', 'indicators', 'log'),
           's7-log-relabel': ('marker', 'menu', 'indicators', 'log_relabel')}
 
-M1, M2 = 0x4111CD60, 0x4111D618
-CPXS, MEMCPY = 0x4111C854, 0x4163B5C0
-TONE_TAG, PC_NAME = 0x40707108, 0x40707EA8
-LV_TAIL = 0x404311A8
-LABEL_SITES = (0x4059027C, 0x405902EC, 0x40590364, 0x405903DC)       # the old records' movk words (stay stock)
-LABEL_STORES = (0x40590294, 0x40590304, 0x4059037C, 0x4059043C)      # bl TEXT_STORE 0x404066C8 of each label block
+if TARGET == 'c200':
+    M1, M1_HI, M2, M2_HI = 0x4111C788, 0x4111CEA8, 0x4111D040, 0x4111D974
+    CPXS, MEMCPY = 0x4111C27C, 0x4163A940
+    TONE_TAG, PC_NAME = 0x40706F4C, 0x40707CEC
+    LV_SITE, LV_TAIL = 0x404310A0, 0x404311A0
+    LABEL_SITES = (0x40590118, 0x40590188, 0x40590200, 0x40590278)
+    LABEL_STORES = (0x40590130, 0x405901A0, 0x40590218, 0x405902D8)
+    RGB_COPY = 0x41126CF8
+    KEYCOUNT_B, KEYCOUNT_T = 0x406F4D84, 0x406F4D98
+    CC_COPY = 0x406F533C
+    CC_NEXT_B, CC_NEXT_T = 0x406F5344, 0x406F5410
+    _M1_C1, _M1_C2 = 0x4111C1D0, 0x4111E484
+    _M2_C1, _M2_C2 = 0x4111C1F4, 0x4111E4E0
+    _CPXS_C, _NLG_C1, _NLG_C2 = 0x41121038, 0x411210DC, 0x411252FC
+    _TONE_REF_OLD = 0x40590C0C
+    _ROW_VALUE = 0x4052C7A0
+else:
+    M1, M1_HI, M2, M2_HI = 0x4111CD60, 0x4111D480, 0x4111D618, 0x4111DF4C
+    CPXS, MEMCPY = 0x4111C854, 0x4163B5C0
+    TONE_TAG, PC_NAME = 0x40707108, 0x40707EA8
+    LV_SITE, LV_TAIL = 0x404310A8, 0x404311A8
+    LABEL_SITES = (0x4059027C, 0x405902EC, 0x40590364, 0x405903DC)
+    LABEL_STORES = (0x40590294, 0x40590304, 0x4059037C, 0x4059043C)
+    RGB_COPY = 0x411272D0
+    KEYCOUNT_B, KEYCOUNT_T = 0x406F4EF0, 0x406F4F04
+    CC_COPY = 0x406F54A8
+    CC_NEXT_B, CC_NEXT_T = 0x406F54B0, 0x406F557C
+    _M1_C1, _M1_C2 = 0x4111C7A8, 0x4111EA5C
+    _M2_C1, _M2_C2 = 0x4111C7CC, 0x4111EAB8
+    _CPXS_C, _NLG_C1, _NLG_C2 = 0x41121610, 0x411216B4, 0x411258D4
+    _TONE_REF_OLD = 0x40590D70
+    _ROW_VALUE = 0x4052C900
 TEXT_STORE = 0x404066C8
-RGB_COPY = 0x411272D0      # bl memcpy: the first row copy after the RGB base (old value site 0x4112729C, stays stock)
-KEYCOUNT_B, KEYCOUNT_T = 0x406F4EF0, 0x406F4F04      # b after the key-count cinc 0x406F4EEC (stays stock)
-CC_NEXT_B, CC_NEXT_T = 0x406F54B0, 0x406F557C        # b after the next-offset add 0x406F54AC (stays stock)
 SLOT = 292
 TONE_RELABEL = False     # the tone-page relabel record is in the variant log_relabel only (its widget id is not established)
 
@@ -90,30 +113,30 @@ def _call(at, callee, symbol, purpose, **kw):
 
 
 _producers = (
-    _call(0x4111C7A8, M1, 'z63_g8_m1', 'M1 producer call, ordinary builder 0x4111C770: stock in PASS, clone m1 when live',
+    _call(_M1_C1, M1, 'z63_g8_m1', 'M1 producer call, ordinary builder: stock in PASS, clone m1 when live',
           cls='A', wrapper='C', set='producers', rank=1, all_or_none=True),
-    _call(0x4111EA5C, M1, 'z63_g8_m1', 'M1 producer call, alternate builder 0x4111EA28',
+    _call(_M1_C2, M1, 'z63_g8_m1', 'M1 producer call, alternate builder',
           cls='A', wrapper='C', set='producers', rank=2, all_or_none=True),
-    _call(0x4111C7CC, M2, 'z63_g8_m2', 'M2 producer call, ordinary builder 0x4111C770: stock in PASS, clone m2 when live',
+    _call(_M2_C1, M2, 'z63_g8_m2', 'M2 producer call, ordinary builder: stock in PASS, clone m2 when live',
           cls='A', wrapper='C', set='producers', rank=3, all_or_none=True),
-    _call(0x4111EAB8, M2, 'z63_g8_m2', 'M2 producer call, alternate builder 0x4111EA74',
+    _call(_M2_C2, M2, 'z63_g8_m2', 'M2 producer call, alternate builder',
           cls='A', wrapper='C', set='producers', rank=4, all_or_none=True),
-    _call(0x41121610, CPXS, 'z63_g8_cpxs', 'CPXS: bl 0x4111C854, then [x19+0xB0] = custom table for tone N-Log ([[x19+0x98]+0x31] == 1)',
+    _call(_CPXS_C, CPXS, 'z63_g8_cpxs', 'CPXS: bl stock_cpxs, then [x19+0xB0] = custom table for tone N-Log ([[x19+0x98]+0x31] == 1)',
           cls='A', wrapper='C', set='producers', rank=5, all_or_none=True, stores=True),
-    _call(0x411216B4, MEMCPY, 'z63_g8_nlg', 'NLG, ordinary route: memcpy of the N-Log row 0xA029EA808 takes the custom curve',
+    _call(_NLG_C1, MEMCPY, 'z63_g8_nlg', 'NLG, ordinary route: memcpy of the N-Log row takes the custom curve',
           cls='A', wrapper='C', set='producers', rank=6, all_or_none=True),
-    _call(0x411258D4, MEMCPY, 'z63_g8_nlg', 'NLG, alternate route: memcpy of the N-Log row 0xA029EA808 takes the custom curve',
+    _call(_NLG_C2, MEMCPY, 'z63_g8_nlg', 'NLG, alternate route: memcpy of the N-Log row takes the custom curve',
           cls='A', wrapper='C', set='producers', rank=7, all_or_none=True),
-    _call(RGB_COPY, MEMCPY, 'z63_g8_rgb', 'RGB curves: the first row copy bl memcpy -> bl (old site 0x4112729C movk x10; '
-          'rows 0..2 of the stock base, i.e. w8 == 3: x1 and the callee-saved row bases x22/x19/x20 take the custom rows)',
+    _call(RGB_COPY, MEMCPY, 'z63_g8_rgb', 'RGB curves: the first row copy bl memcpy -> bl; '
+          'rows 0..2 of the stock base, i.e. w8 == 3: x1 and the callee-saved row bases x22/x19/x20 take the custom rows',
           cls='A', wrapper='C', set='producers', rank=8, all_or_none=True),
 )
 _metadata = (
     Data(address=0xA029935B0, old=TONE_TAG, symbol='z63_g8_tag', cls='D', wrapper='C',
-         purpose='NCTG tone tag (descriptor 17 +0x18): leaf 0x40707108, then tag 2 -> 1 for file class < 5 with a type',
+         purpose='NCTG tone tag (descriptor 17 +0x18): leaf stock_tone_tag, then tag 2 -> 1 for file class < 5 with a type',
          set='metadata', rank=1, all_or_none=True, stores=True),
     Data(address=0xA02993F70, old=PC_NAME, symbol='z63_g8_name', cls='D', wrapper='C',
-         purpose='NCTG 0x2000023 picture-control name (descriptor 56 +0x18): writer 0x40707EA8, then the type name at record +0x360',
+         purpose='NCTG 0x2000023 picture-control name (descriptor 56 +0x18): writer stock_pc_name, then the type name at record +0x360',
          set='metadata', rank=2, all_or_none=True, stores=True),
 )
 _labels = tuple(
@@ -122,22 +145,20 @@ _labels = tuple(
     for at, site in zip(LABEL_STORES, LABEL_SITES))
 _keys = (
     Code(address=KEYCOUNT_B, old=b_word(KEYCOUNT_B, KEYCOUNT_T), symbol='z63_g8_keycount', link=False, cls='A', wrapper='C',
-         purpose='ProRes 422 key count: b 0x406F4F04 after cinc w24,w8,eq (old site 0x406F4EEC) -> b (2 keys for '
-                 'Log3G10 under N-Log), then b 0x406F4F04',
+         purpose='ProRes 422 key count: b after cinc w24,w8,eq -> b (2 keys for Log3G10 under N-Log)',
          set='keys', rank=1, all_or_none=True),
-    _call(0x406F54A8, MEMCPY, 'z63_g8_cc_copy', 'colour-key value copy: S-Log3 key (20 bytes) instead of the N-Log key (22)',
+    _call(CC_COPY, MEMCPY, 'z63_g8_cc_copy', 'colour-key value copy: S-Log3 key (20 bytes) instead of the N-Log key (22)',
           cls='A', wrapper='C', set='keys', rank=2, all_or_none=True),
     Code(address=CC_NEXT_B, old=b_word(CC_NEXT_B, CC_NEXT_T), symbol='z63_g8_cc_next', link=False, cls='A', wrapper='C',
-         purpose='colour-key next offset: b 0x406F557C after add w8,w29,#0x2e (old site 0x406F54AC) -> b (two shorter '
-                 'when the S-Log3 key was copied), then b 0x406F557C',
+         purpose='colour-key next offset: b after add w8,w29,#0x2e -> b (two shorter when the S-Log3 key was copied)',
          set='keys', rank=3, all_or_none=True),
 )
 _lv_icon = (
-    Code(address=0x404310A8, old=b_word(0x404310A8, 0x404311A8), symbol='z63_g8_lv_icon', link=False, cls='A', wrapper='C', needs_q=False,
-         purpose='live-view N-Log icon: b 0x404311A8 -> b (w3/w4 = 0x7015/0x7016 or 0x7017/0x7018 with G3 live)'),
+    Code(address=LV_SITE, old=b_word(LV_SITE, LV_TAIL), symbol='z63_g8_lv_icon', link=False, cls='A', wrapper='C', needs_q=False,
+         purpose='live-view N-Log icon: b LV_TAIL -> b (w3/w4 = 0x7015/0x7016 or 0x7017/0x7018 with G3 live)'),
 )
 _tone_relabel = (
-    Data(address=0xA028F5998, old=0x40590D70, symbol='z63_g8_tone_refresh', cls='D', wrapper='C',
+    Data(address=0xA028F5998, old=_TONE_REF_OLD, symbol='z63_g8_tone_refresh', cls='D', wrapper='C',
          purpose='tone page (screen 279) refresh: the type name into text slot 292, bound to rows 0x30FC and 0x30FF',
          set='tone_relabel', rank=1, stores=True),
 )
@@ -150,7 +171,7 @@ GROUP = Group(
     requires=(2, 3),     # G2: the log row and its save; G3: the readers of the LV icon ids 0x7015..0x7018
     stock_calls={'stock_m1': M1, 'stock_m2': M2, 'stock_cpxs': CPXS, 'stock_memcpy': MEMCPY,
                  'stock_tone_tag': TONE_TAG, 'stock_pc_name': PC_NAME, 'stock_lv_icon_tail': LV_TAIL,
-                 'stock_row_value': 0x4052C900, 'stock_text_store': TEXT_STORE, 'stock_text_bind': 0x4040A1AC,
+                 'stock_row_value': _ROW_VALUE, 'stock_text_store': TEXT_STORE, 'stock_text_bind': 0x4040A1AC,
                  'stock_text_store8': TEXT_STORE,     # the label sites' replaced call, all eight argument registers
                  'stock_keys_f04': KEYCOUNT_T, 'stock_keys_57c': CC_NEXT_T},   # tail targets of the two key B records
     defines=(f'-DZ63_G8_SLOT={SLOT}u',),
@@ -160,8 +181,8 @@ GROUP = Group(
     # hash in log_icons.LV_ICON_FILES) that G3's extension rows 0x7015..0x7018 point at.
     derived=(Derived(GATE_LOG_ICONS, 0x401B6000, 'z63patch.gate_icons:gate_g8_log_icons',
                      'Log live-view icons for ids 0x7015..0x7018 (G3 readers)'),),
-    clones=(Clone('m1', M1, 0x4111D480, 0x401D6000, patches=(Patch(0x3CC, 'z63_g8_m1_site', True),)),
-            Clone('m2', M2, 0x4111DF4C, 0x401D6800, patches=(Patch(0x708, 'z63_g8_m2_site', False),))),
+    clones=(Clone('m1', M1, M1_HI, 0x401D6000, patches=(Patch(0x3CC, 'z63_g8_m1_site', True),)),
+            Clone('m2', M2, M2_HI, 0x401D6800, patches=(Patch(0x708, 'z63_g8_m2_site', False),))),
     state=(0x9A8, 8), hold=0x9A8,   # Anchor value word
     replay_tests=('tests/test_arm_time_s7_log.py', 'tests/test_arm_time_s7_movie_publish.py'),
     movie_publish=True)
@@ -170,3 +191,5 @@ GROUP = Group(
 # image while the label widget of a tone row is not established.
 VARIANTS = () if TONE_RELABEL else (dataclasses.replace(GROUP, name='log_relabel', title='log recording with the tone-page relabel',
                                                         records=GROUP.records + _tone_relabel),)
+from . import all2_variant as _all2_variant   # noqa: E402
+VARIANTS += (_all2_variant(GROUP),)

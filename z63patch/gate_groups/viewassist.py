@@ -31,13 +31,27 @@ verifier or the stock image requires it (see native/arm_time/groups/viewassist.c
 stores=True on the two selects: their only stores outside the adapter frame are the ACT count
 (taken and released) and the settings decoder's output struct in the helper's own stack, which
 the verifier cannot tell from a pointer store."""
-from . import Group, Code, Shared, Sanitise, Asset, bl_word, b_word, PLAN_ASSETS
+from . import Group, Code, Shared, Sanitise, Asset, bl_word, b_word, PLAN_ASSETS, TARGET
 
-STAGES = {'s7-viewassist': ('marker', 'menu', 'indicators', 'log', 'viewassist')}
+STAGES = {'s7-viewassist': ('marker', 'menu', 'indicators', 'log', 'viewassist'),
+          's7-p2': ('marker', 'menu', 'indicators', 'prores', 'h265', 'nraw', 'desqueeze', 'log', 'viewassist')}
 
 CACHE_A, CACHE_B = 0x402D4E24, 0x402DDB30
-PB_COPY, PB_BUILD, LABEL_COPY = 0x404106E8, 0x407FA12C, 0x4163BBB0
-CB_HALF = 0xA02FA4FA0
+PB_COPY = 0x404106E8
+if TARGET == 'c200':
+    PB_BUILD, LABEL_COPY = 0x407F9E70, 0x4163AF30
+    CB_HALF = 0xA02FA0FA0
+    _PB_COPY_SITE = 0x406B4034
+    _PB_BUILD_S1, _PB_BUILD_S2 = 0x407F9D44, 0x407FB530
+    _PARSE_SITE, _PARSE_TGT = 0x40704784, 0x40704604
+    _LABEL_SITE = 0x4067CB24
+else:
+    PB_BUILD, LABEL_COPY = 0x407FA12C, 0x4163BBB0
+    CB_HALF = 0xA02FA4FA0
+    _PB_COPY_SITE = 0x406B41A0
+    _PB_BUILD_S1, _PB_BUILD_S2 = 0x407FA000, 0x407FB7FC
+    _PARSE_SITE, _PARSE_TGT = 0x40704940, 0x407047C0
+    _LABEL_SITE = 0x4067CC90
 # The view-assist tables need a read-only asset (their curve words decode as branches out of the
 # code, which the verifier refuses in a code slot): PLAN_ASSETS[9] = ((0x401DB000, 0x401DC000),),
 # the last 4 KiB of G9's own reserved slot (in the registry).
@@ -67,19 +81,19 @@ GROUP = Group(
         _bl(0x402DF580, CACHE_A, 'z63_g9_cache_a', 'LUT cache call A: bl 0x402D4E24 -> bl z63_g9_cache_a (CB marker 0x80|type)'),
         _bl(0x402DA7A4, CACHE_B, 'z63_g9_cache_b', 'LUT cache call B: bl 0x402DDB30 -> bl z63_g9_cache_b (CB marker 0x80|type)'),
         _bl(0x402DB6FC, CACHE_B, 'z63_g9_cache_b', 'LUT cache call B: bl 0x402DDB30 -> bl z63_g9_cache_b (CB marker 0x80|type)'),
-        _bl(0x406B41A0, PB_COPY, 'z63_g9_pb_copy', 'playback info copy: bl 0x404106E8 -> bl z63_g9_pb_copy (classify 0xA03439CA0)'),
-        _bl(0x407FA000, PB_BUILD, 'z63_g9_pb_build', 'playback info builder call: bl 0x407FA12C -> bl z63_g9_pb_build (classify x2)'),
-        _bl(0x407FB7FC, PB_BUILD, 'z63_g9_pb_build', 'playback info builder call: bl 0x407FA12C -> bl z63_g9_pb_build (classify x2)'),
-        Code(address=0x40704940, old=b_word(0x40704940, 0x407047C0), symbol='z63_g9_parse', link=False, cls='A', wrapper='C', stores=True,
-             purpose='NCTG 0x2000023 parse tail: b 0x407047C0 -> b z63_g9_parse (custom Log clip: tone tag 1 -> 2)'),
-        _bl(0x4067CC90, LABEL_COPY, 'z63_g9_label', 'playback detail label copy: bl 0x4163BBB0 -> bl z63_g9_label (custom Log name over "N-Log")'),
+        _bl(_PB_COPY_SITE, PB_COPY, 'z63_g9_pb_copy', 'playback info copy: bl 0x404106E8 -> bl z63_g9_pb_copy'),
+        _bl(_PB_BUILD_S1, PB_BUILD, 'z63_g9_pb_build', 'playback info builder call: bl PB_BUILD -> bl z63_g9_pb_build (classify x2)'),
+        _bl(_PB_BUILD_S2, PB_BUILD, 'z63_g9_pb_build', 'playback info builder call: bl PB_BUILD -> bl z63_g9_pb_build (classify x2)'),
+        Code(address=_PARSE_SITE, old=b_word(_PARSE_SITE, _PARSE_TGT), symbol='z63_g9_parse', link=False, cls='A', wrapper='C', stores=True,
+             purpose='NCTG 0x2000023 parse tail: b _PARSE_TGT -> b z63_g9_parse (custom Log clip: tone tag 1 -> 2)'),
+        _bl(_LABEL_SITE, LABEL_COPY, 'z63_g9_label', 'playback detail label copy: bl LABEL_COPY -> bl z63_g9_label (custom Log name over "N-Log")'),
     ),
     shared=(Shared(site='lv_display'),),
     hook_stores=True,
     requires=(8,),
     stock_calls={'stock_cache_a': CACHE_A, 'stock_cache_b': CACHE_B, 'stock_pb_copy': PB_COPY,
                  'stock_pb_build': PB_BUILD, 'stock_label_copy': LABEL_COPY,
-                 'z63_g9_back_matrix': 0x402D8ED0, 'z63_g9_back_curves': 0x402D9060, 'z63_g9_back_parse': 0x407047C0},
+                 'z63_g9_back_matrix': 0x402D8ED0, 'z63_g9_back_curves': 0x402D9060, 'z63_g9_back_parse': _PARSE_TGT},
     state=(0x8C8, 8),
     sanitise=(Sanitise(address=CB_HALF, width=2, stock=0xFF00, match_lo=0x8100, match_hi=0x8101,
                        purpose='CB 0xA02FA4FA1 = 0x81 (S-Log3 tables marked in the hardware) -> 0xFF: stock re-uploads its own tables'),
@@ -89,3 +103,6 @@ GROUP = Group(
     # The published word only chooses the monitor's assist tables; nothing of a recording
     # depends on it, and a change in idle movie view takes effect at the next LUT upload.
     movie_publish=True)
+
+from . import all2_variant as _all2_variant   # noqa: E402
+VARIANTS = (_all2_variant(GROUP),)

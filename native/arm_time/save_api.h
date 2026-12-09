@@ -33,7 +33,11 @@
 #include <stdint.h>
 #include "gate_api.h"
 
+#ifdef Z63_TARGET_C200
+#define Z63S_WORD      0xa03f0aef4ull           /* settings word (item 0x0F0B storage, C2.00) */
+#else
 #define Z63S_WORD      0xa03f0eef4ull           /* settings word (item 0x0F0B storage) */
+#endif
 #define Z63S_INFLIGHT  (Z63_STATE_G2+0x30u)     /* generation of the save in flight, 0 = none */
 #define Z63S_SEQUENCE  (Z63_STATE_G2+0x34u)     /* +1 for every observed worker result */
 #define Z63S_RESULT    (Z63_STATE_G2+0x38u)     /* the worker's last observed result (1 = saved) */

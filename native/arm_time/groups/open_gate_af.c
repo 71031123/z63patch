@@ -71,7 +71,11 @@ u64 stock_afa_join(u64,u64,u64,u64,u64,u64,u64,u64);     /* 0x40F18D2C join afte
 /* The old rule (native/open_gate.c og_af): open gate of size k, area 4 and the plan type of the
  * size (10/12 at 6K, 11/13 at 4K). */
 static inline u32 af_rule(u32 k,u32 t,u32 a) {
+#ifdef Z63_TARGET_C200
+    return a==4u&&((k==6u&&(t==10u||t==12u))||(k==4u&&(t==11u||t==13u))||(k==2u&&t==5u));
+#else
     return a==4u&&((k==6u&&(t==10u||t==12u))||(k==4u&&(t==11u||t==13u)));
+#endif
 }
 /* Open gate on for a LIVE/DRAINING G10: the plan latch (0 in PASS and outside movie view). */
 static inline u32 af_on(u64 p,u32 ph){return p&&ph?og_plan_kind(p):0u;}
@@ -100,7 +104,11 @@ __attribute__((used)) u64 g10_af_enter(u64 plan) {
     u64 p=z63g_page();
     if(!p||!plan||!z63g_phase(p,G10))return 0;
     u32 t=z63g_ld32(plan),a=z63g_ld32(plan+4u);
+#ifdef Z63_TARGET_C200
+    if(a!=4u||(t!=5u&&(t<10u||t>13u)))return 0;
+#else
     if(a!=4u||t<10u||t>13u)return 0;
+#endif
     if(!z63g_act_enter(p,G10))return 0;
     u32 k=og_plan_kind_i(p);
     if(!af_rule(k,t,a)){z63g_act_leave(p,G10);return 0;}
@@ -119,9 +127,17 @@ __attribute__((used)) void g10_af_leave(u64 p) {
 __attribute__((used)) void g10_af_plane(u64 spec,u64 d) {
     if(!spec||!d)return;
     u32 t=z63g_ld32(spec);
+#ifdef Z63_TARGET_C200
+    u32 active=(t==10u||t==12u)?4032u:(t==11u||t==13u)?2688u:t==5u?3840u:0u;
+    volatile u16 *v=(volatile u16 *)(uintptr_t)d;
+    u32 v7=v[7];
+    if(!active||v[0]!=1920u||v[1]!=1080u||v[9]!=1080u||v[0x13]!=1080u||v[0x15]!=1080u||
+       (v7!=active&&!(t==5u&&v7==4032u)))return;
+#else
     u32 active=(t==10u||t==12u)?4032u:(t==11u||t==13u)?2688u:0u;
     volatile u16 *v=(volatile u16 *)(uintptr_t)d;
     if(!active||v[0]!=1920u||v[1]!=1080u||v[9]!=1080u||v[0x13]!=1080u||v[0x15]!=1080u||v[7]!=active)return;
+#endif
     v[1]=1280;v[9]=1280;v[0x13]=1280;v[0x15]=1280;
 }
 
@@ -270,7 +286,11 @@ OG_LOAD_P
 u64 g10_af_family(OG_ARGS) {
     u64 p=z63g_page();
     u32 ph=p?z63g_phase(p,G10):0;
+#ifdef Z63_TARGET_C200
+    if(ph&&(u32)a1==4u&&((u32)a0==5u||(u32)a0-10u<=3u)&&af_rule(og_plan_kind(p),(u32)a0,(u32)a1))return 0;
+#else
     if(ph&&(u32)a1==4u&&(u32)a0-10u<=3u&&af_rule(og_plan_kind(p),(u32)a0,(u32)a1))return 0;
+#endif
     return stock_af_family(OG_PASS);
 }
 
@@ -333,7 +353,11 @@ OG_LOAD_P
  * (memcpy), so the area-0 record is read by the stock function on a copy of the request: first into
  * a frame buffer (does it exist?), then into out. Kind > 8 only on the path (type & ~1) == 0xC:
  * kind = table 0xA02B91E08[req+8 - 1] (76 entries), else 0. */
+#ifdef Z63_TARGET_C200
+#define AF_GRID_KINDS 0xa02b8d178ull
+#else
 #define AF_GRID_KINDS 0xa02b91e08ull
+#endif
 static u32 af_grid_kind_ok(u64 req) {
     if((z63g_ld32(req)&~1u)!=0xcu)return 1;
     u32 k=z63g_ld32(req+8u)-1u;
@@ -364,8 +388,13 @@ u64 g10_afa_grid(OG_ARGS) {
 __attribute__((used)) void g10_af_class_fix(u64 self) {
     u64 p=z63g_page();
     u32 ph=p?z63g_phase(p,G10):0;
+#ifdef Z63_TARGET_C200
+    if(!ph||!self||z63g_ld32(self+0x388u)!=4u||!z63g_ld32(self+0x3c0u))return;
+    if(og_plan_kind(p))*(volatile u32 *)(uintptr_t)(self+0x3c0u)=0;
+#else
     if(!ph||!self||z63g_ld32(self+0x390u)!=4u||!z63g_ld32(self+0x3c8u))return;
     if(og_plan_kind(p))*(volatile u32 *)(uintptr_t)(self+0x3c8u)=0;
+#endif
 }
 __asm__(
 ".text\n"

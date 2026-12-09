@@ -33,6 +33,9 @@
 #include "../setting_slots.h"
 #include "../sites/nraw_copy.h"
 #include "../sites/nraw_budget.h"
+#ifdef Z63_TARGET_C200
+#include "../sites/h265_copy.h"
+#endif
 #include "../../nraw_quality.c"
 #include "../settings_record.c"
 #include "../../nv_quality.c"
@@ -42,7 +45,11 @@ typedef uint32_t u32;typedef uint64_t u64;typedef uint16_t u16;typedef uint8_t u
 #define G6 6u
 #define NRAW_TABLE 0x42b723b0ull           /* 46 rows of 24 B: 23 High, then the 23 Normal pairs */
 #define NRAW_PAIRS 23u
+#ifdef Z63_TARGET_C200
+#define GLOBAL_ROW 0xa03321c10ull
+#else
 #define GLOBAL_ROW 0xa03325c10ull          /* the global N-RAW rate row (written through site nraw_copy) */
+#endif
 
 static inline volatile u8 *og_st(u64 p){return z63g_state(p,Z63_STATE_G10);}
 static inline void og_put8(u64 p,u32 at,u32 v){og_st(p)[at]=(u8)v;}
@@ -142,11 +149,13 @@ u32 og_size_word(u64 p,u32 published) {
     if(z63g_ld32(OG_MOVIE_WORD)!=1u)return 0;
     return og_want_rule(p,published);
 }
+static __attribute__((noinline)) u32 og_act_enter(u64 p){return z63g_act_enter(p,G10);}
+static __attribute__((noinline)) void og_act_leave(u64 p){z63g_act_leave(p,G10);}
 static inline __attribute__((always_inline)) u32 og_size_i(u64 p) {
-    if(!p||!z63g_act_enter(p,G10))return 0;
+    if(!p||!og_act_enter(p))return 0;
     u64 e=z63g_effective(p);
     u32 k=e?og_size_word(p,(u32)e):0u;
-    z63g_act_leave(p,G10);
+    og_act_leave(p);
     return k;
 }
 __attribute__((noinline)) u32 og_size(u64 p){return og_size_i(p);}
@@ -172,7 +181,11 @@ static inline __attribute__((always_inline)) u32 og_plan_kind_i(u64 p) {
     if(!p||!z63g_phase(p,G10))return 0;
     if(z63g_ld32(OG_MOVIE_WORD)!=1u&&!(og_st(p)[OG_MPLAN]&&og_running_movie()))return 0;
     u32 k=og_st(p)[OG_KIND];
+#ifdef Z63_TARGET_C200
+    return k==6u||k==4u||k==2u?k:0u;
+#else
     return k==6u||k==4u?k:0u;
+#endif
 }
 __attribute__((noinline)) u32 og_plan_kind(u64 p){return og_plan_kind_i(p);}
 /* The wanted kind: the old-layout predicate (og_size_word) on the STORED word. og_size_word decodes
@@ -189,8 +202,13 @@ static void og_mode(u64 p,u32 m){if(og_st(p)[OG_MPLAN]!=m)og_put8(p,OG_MPLAN,m);
 static void og_latch(u64 p,u32 k,u32 m) {
     if(!m)og_mode(p,0);
     og_put8(p,OG_KIND,k);
+#ifdef Z63_TARGET_C200
+    og_put16(p,OG_ROWS,(k==6u||k==2u)?4040u:k==4u?2692u:0u);
+    og_put16(p,OG_WIDTH,k==6u?6060u:k==2u?6064u:k==4u?4040u:0u);
+#else
     og_put16(p,OG_ROWS,k==6u?4040u:k==4u?2692u:0u);
     og_put16(p,OG_WIDTH,k==6u?6060u:k==4u?4040u:0u);
+#endif
     og_put8(p,OG_ACTIVE,k!=0u);
     if(m)og_mode(p,1);
 }
@@ -204,8 +222,62 @@ static u32 og_swap(u64 a,u32 stock,u32 open,u32 on) {
     if(v==other&&og_cas16(a,other,want))return 0;
     return og_ld16(a)==want?0u:1u;
 }
+#ifdef Z63_TARGET_C200
+static u32 og_swap32(u64 a,u32 stock,u32 open,u32 on) {
+    u32 want=on?open:stock,other=on?stock:open,v=z63g_ld32(a);
+    if(v==want)return 0;
+    if(v==other&&z63g_cas32(a,other,want))return 0;
+    return z63g_ld32(a)==want?0u:1u;
+}
+#endif
 __attribute__((noinline)) void og_sync(u64 p,u32 k) {
     u32 bad=0;
+#ifdef Z63_TARGET_C200
+    bad|=og_swap(0xa02bc2cb4ull,3432,4040,k!=0);   /* RAW stream source rows, area 3 (C2.00) */
+    bad|=og_swap(0xa02bc2ce0ull,3432,4040,k!=0);   /* readout rows, area 3 (C2.00) */
+    bad|=og_swap(0xa0298eebeull,3432,4038,k==4);   /* 4K reduction record: input rows (+2) */
+    bad|=og_swap(0xa0298f05aull,3432,4038,k==4);   /* 4K vertical block input rows (+0x19E) */
+    bad|=og_swap(0xa0298f0b0ull,2288,2692,k==4);   /* 4K vertical block output rows (+0x1F4) */
+    bad|=og_swap(0xa02bc357eull,3432,4040,k!=0);   /* size function rectangle rows (+0x4A, C2.00) */
+    bad|=og_swap(0xa02bc3462ull,3402,4032,k==6);   /* 6K active rows (C2.00) */
+    bad|=og_swap(0xa02bc346aull,14,4,k==6);        /* 6K active top (C2.00) */
+    bad|=og_swap(0xa02bc3482ull,2268,2688,k==4);   /* 4K active rows (C2.00) */
+    bad|=og_swap(0xa02bc348aull,10,2,k==4);        /* 4K active top (C2.00) */
+    /* H.265 4K 3:2 TENC 4-slot output ring @ 0x0c_d18d5400 (pool 0x31c0400):
+     * stock 5 x 0x9f3400 (6064x3432) -> 4 x 0xc70000 = 0x31c0000 (>= 0xbae800 6064x4040, zero overlap). */
+    bad|=og_swap32(0xa02b5afecull,0x031c0400u,0x031c0000u,k==2u);
+    bad|=og_swap32(0xa02b5aff0ull,0x009f3400u,0x00c70000u,k==2u);
+    bad|=og_swap32(0xa02b5aff4ull,5u,4u,k==2u);
+    /* H.265 4K 3:2 YUVCMP main-surface backing size (0x4103c700[2]): 5120*2160*1.5 -> 5120*2560*1.5. */
+    bad|=og_swap32(0xa02b5a5e0ull,0x00fd2000u,0x012c0000u,k==2u);
+    /* H.265 4K 3:2 ISP main-output size tables (0x4105a218/a230/a248 size=2) & 4K FX video route rows. */
+    bad|=og_swap(0xa02bc025eull,2160,2560,k==2u);
+    bad|=og_swap(0xa02bc026eull,2160,2560,k==2u);
+    bad|=og_swap(0xa02bc028eull,2160,2560,k==2u);
+    bad|=og_swap(0xa02bc2c88ull,3560,4168,k==2u);
+    bad|=og_swap(0xa02bc2f0cull,3432,4040,k==2u);
+    bad|=og_swap(0xa02bc2f10ull,3432,4040,k==2u);
+    bad|=og_swap(0xa02bc2f18ull,3432,4040,k==2u);
+    bad|=og_swap(0xa02bc2f1cull,2160,2560,k==2u);
+    bad|=og_swap(0xa02bc2f20ull,2160,2560,k==2u);
+    bad|=og_swap(0xa02bc2f2cull,3432,4040,k==2u);
+    bad|=og_swap(0xa02bc2f30ull,3432,4040,k==2u);
+    bad|=og_swap(0xa02bc2f38ull,3432,4040,k==2u);
+    bad|=og_swap(0xa02bc2f3cull,2160,2560,k==2u);
+    bad|=og_swap(0xa02bc2f40ull,2160,2560,k==2u);
+    bad|=og_swap(0xa02bc3170ull,3432,4040,k==2u);
+    bad|=og_swap(0xa02bc3174ull,3432,4040,k==2u);
+    bad|=og_swap(0xa02bc317cull,3432,4040,k==2u);
+    bad|=og_swap(0xa02bc3180ull,2160,2560,k==2u);
+    bad|=og_swap(0xa02bc3184ull,2160,2560,k==2u);
+    bad|=og_swap(0xa02bc3188ull,2160,2560,k==2u);
+    bad|=og_swap(0xa02bc3194ull,3432,4040,k==2u);
+    bad|=og_swap(0xa02bc3198ull,3432,4040,k==2u);
+    bad|=og_swap(0xa02bc31a0ull,3432,4040,k==2u);
+    bad|=og_swap(0xa02bc31a4ull,2160,2560,k==2u);
+    bad|=og_swap(0xa02bc31a8ull,2160,2560,k==2u);
+    bad|=og_swap(0xa02bc31acull,2160,2560,k==2u);
+#else
     bad|=og_swap(0xa02bc7944ull,3432,4040,k!=0);   /* RAW stream source rows, area 3 */
     bad|=og_swap(0xa02bc7970ull,3432,4040,k!=0);   /* readout rows, area 3 */
     bad|=og_swap(0xa0298eebeull,3432,4038,k==4);   /* 4K reduction record: input rows (+2) */
@@ -216,6 +288,7 @@ __attribute__((noinline)) void og_sync(u64 p,u32 k) {
     bad|=og_swap(0xa02bc80faull,14,4,k==6);        /* 6K active top */
     bad|=og_swap(0xa02bc8112ull,2268,2688,k==4);   /* 4K active rows */
     bad|=og_swap(0xa02bc811aull,10,2,k==4);        /* 4K active top */
+#endif
     u32 s=k|(bad?OG_SYNC_FOREIGN:0u);
     if(og_st(p)[OG_SYNC_STATE]!=s)og_put8(p,OG_SYNC_STATE,s);
 }
@@ -262,7 +335,7 @@ u32 og_budget_cap(void *request) {
 /* The stored N-RAW tier (G6's field, bits 18-19 of a v3 record) while G6 is live, else
  * Z63_TIER_NONE (Nikon's two classes only). Read once inside ACT[G10 & 3]. */
 static u32 og_nraw_tier(u64 p) {
-    if(!z63g_phase(p,G6)||!z63g_act_enter(p,G10))return Z63_TIER_NONE;
+    if(!z63g_phase(p,G6)||!og_act_enter(p))return Z63_TIER_NONE;
     u64 e=z63g_effective(p);
     u32 t=Z63_TIER_NONE;
     if(e) {
@@ -270,7 +343,7 @@ static u32 og_nraw_tier(u64 p) {
         int kind=z63_settings_decode((u32)e,&v);
         if(kind==Z63_RECORD_V2||kind==Z63_RECORD_V3)t=v.nraw;
     }
-    z63g_act_leave(p,G10);
+    og_act_leave(p);
     return t;
 }
 /* Factor index at open-gate dims (old layout z63_og_budget_tier, with's class
@@ -333,6 +406,30 @@ u32 z63h_nraw_copy_g10(u64 page,u32 phase,void *request,void *out,u32 applied) {
     return tier;
 }
 
+#ifdef Z63_TARGET_C200
+/* ---- site h265_copy, role copy (after G5) ----
+ * Rewrites 4K 60/50/30/25/24p HEVC rows (8-bit idx 23..27, 10-bit idx 47..51) from 3840x2160 to
+ * 3840x2560 (60x40 CTU-aligned, zero conformance crop) and scales bitrate_bps proportionally
+ * (already tier-scaled by G5), rounded to 1 Mbps and capped at Wave521C's 480 Mbps ceiling. */
+#define H265_OG_TABLE 0x42ac02fcull
+static u32 og_pb_is_h265_og(u64 p);
+void z63h_h265_copy_g10(u64 page,u32 phase,void *out,const void *input,u64 bytes,u64 index) {
+    if(!phase||!out||bytes!=36u)return;
+    if(!((index>=23u&&index<=27u)||(index>=47u&&index<=51u)))return;
+    if(input!=(const void *)(uintptr_t)(H265_OG_TABLE+36u*index))return;
+    if(og_plan_kind(page)!=2u&&!og_pb_is_h265_og(page))return;
+    volatile u32 *row=(volatile u32 *)out;
+    u32 r0=row[0],r1=row[1],r2=row[2],bps=row[7];
+    u32 depth=index<37u?8u:10u;
+    if(r0!=1u||r1!=(3840u<<16|depth)||r2!=2160u||!bps)return;
+    u64 scaled=((u64)bps*2560u+1080u)/2160u;
+    scaled=((scaled+500000u)/1000000u)*1000000u;
+    if(scaled>480000000u)scaled=480000000u;
+    row[2]=2560u;
+    row[7]=(u32)scaled;
+}
+#endif
+
 /* ---- restore callback (Group.restore) ----
  * Runs once per restore pass under Q (after the core's sanitisers; G10 declares none).
  * 0. The og_sync tables: each open-gate value back to its stock value by one bounded CAS.
@@ -381,8 +478,58 @@ static u32 og_unsync_word(u64 a,u32 stock,u32 open) {
     if(v!=open)return 2;
     return og_cas16(a,open,stock)?0u:1u;
 }
+#ifdef Z63_TARGET_C200
+static u32 og_unsync_word32(u64 a,u32 stock,u32 open) {
+    u32 v=z63g_ld32(a);
+    if(v==stock)return 0;
+    if(v!=open)return 2;
+    return z63g_cas32(a,open,stock)?0u:1u;
+}
+#endif
 __attribute__((noinline)) static u32 og_unsync(void) {
     u32 r=0;
+#ifdef Z63_TARGET_C200
+    r|=og_unsync_word(0xa02bc2cb4ull,3432,4040);
+    r|=og_unsync_word(0xa02bc2ce0ull,3432,4040);
+    r|=og_unsync_word(0xa0298eebeull,3432,4038);
+    r|=og_unsync_word(0xa0298f05aull,3432,4038);
+    r|=og_unsync_word(0xa0298f0b0ull,2288,2692);
+    r|=og_unsync_word(0xa02bc357eull,3432,4040);
+    r|=og_unsync_word(0xa02bc3462ull,3402,4032);
+    r|=og_unsync_word(0xa02bc346aull,14,4);
+    r|=og_unsync_word(0xa02bc3482ull,2268,2688);
+    r|=og_unsync_word(0xa02bc348aull,10,2);
+    r|=og_unsync_word32(0xa02b5afecull,0x031c0400u,0x031c0000u);
+    r|=og_unsync_word32(0xa02b5aff0ull,0x009f3400u,0x00c70000u);
+    r|=og_unsync_word32(0xa02b5aff4ull,5u,4u);
+    r|=og_unsync_word32(0xa02b5a5e0ull,0x00fd2000u,0x012c0000u);
+    r|=og_unsync_word(0xa02bc025eull,2160,2560);
+    r|=og_unsync_word(0xa02bc026eull,2160,2560);
+    r|=og_unsync_word(0xa02bc028eull,2160,2560);
+    r|=og_unsync_word(0xa02bc2c88ull,3560,4168);
+    r|=og_unsync_word(0xa02bc2f0cull,3432,4040);
+    r|=og_unsync_word(0xa02bc2f10ull,3432,4040);
+    r|=og_unsync_word(0xa02bc2f18ull,3432,4040);
+    r|=og_unsync_word(0xa02bc2f1cull,2160,2560);
+    r|=og_unsync_word(0xa02bc2f20ull,2160,2560);
+    r|=og_unsync_word(0xa02bc2f2cull,3432,4040);
+    r|=og_unsync_word(0xa02bc2f30ull,3432,4040);
+    r|=og_unsync_word(0xa02bc2f38ull,3432,4040);
+    r|=og_unsync_word(0xa02bc2f3cull,2160,2560);
+    r|=og_unsync_word(0xa02bc2f40ull,2160,2560);
+    r|=og_unsync_word(0xa02bc3170ull,3432,4040);
+    r|=og_unsync_word(0xa02bc3174ull,3432,4040);
+    r|=og_unsync_word(0xa02bc317cull,3432,4040);
+    r|=og_unsync_word(0xa02bc3180ull,2160,2560);
+    r|=og_unsync_word(0xa02bc3184ull,2160,2560);
+    r|=og_unsync_word(0xa02bc3188ull,2160,2560);
+    r|=og_unsync_word(0xa02bc3194ull,3432,4040);
+    r|=og_unsync_word(0xa02bc3198ull,3432,4040);
+    r|=og_unsync_word(0xa02bc31a0ull,3432,4040);
+    r|=og_unsync_word(0xa02bc31a4ull,2160,2560);
+    r|=og_unsync_word(0xa02bc31a8ull,2160,2560);
+    r|=og_unsync_word(0xa02bc31acull,2160,2560);
+#else
     r|=og_unsync_word(0xa02bc7944ull,3432,4040);
     r|=og_unsync_word(0xa02bc7970ull,3432,4040);
     r|=og_unsync_word(0xa0298eebeull,3432,4038);
@@ -393,8 +540,12 @@ __attribute__((noinline)) static u32 og_unsync(void) {
     r|=og_unsync_word(0xa02bc80faull,14,4);
     r|=og_unsync_word(0xa02bc8112ull,2268,2688);
     r|=og_unsync_word(0xa02bc811aull,10,2);
+#endif
     return r;
 }
+#ifdef Z63_TARGET_C200
+static void im_list_restore(void);
+#endif
 /* The run-time words to stock (tables, then the global row): 0 done, 1 a CAS lost (again
  * later), 2 something left (a value neither known one). No stock call, no state write. */
 __attribute__((noinline)) static u32 og_words_to_stock(void) {
@@ -415,6 +566,9 @@ __attribute__((noinline)) static u32 og_words_to_stock(void) {
 }
 u32 z63r_g10(u64 page) {
     u32 out=og_words_to_stock();
+#ifdef Z63_TARGET_C200
+    im_list_restore();
+#endif
     if(page) {
         og_latch(page,0,0);og_put8(page,OG_REPLAN_LAST,0);og_put8(page,OG_TWIN,0);og_put8(page,OG_PLAN_MARK,0);
         og_put32(page,OG_LAST_TIER,Z63_TIER_NONE);
@@ -490,7 +644,7 @@ static inline __attribute__((always_inline)) u32 og_replan_ok(u64 p,u32 lower) {
     if(z63g_ld32(OG_MOVIE_WORD)==1u) {
         if(ph!=Z63_LIVE||z63g_phase(p,2u)!=Z63_LIVE)return 0;
     } else if(!lower||!ph||!og_st(p)[OG_MPLAN])return 0;   /* photo view (plan mode off): the latch is z63p_g10's */
-    if(z63g_ld32(OG_MOVIE_WORK)||z63g_ld32(OG_MOVIE_OUT))return 0;
+    if(z63g_ld32(OG_CAPTURE)||z63g_ld32(OG_MOVIE_WORK)||z63g_ld32(OG_MOVIE_OUT))return 0;
     u64 g=p+Z63_GATE_OFF;
     if(z63g_acq32(g+Z63_G_ACT+4u*(G10&3u)))return 0;
     return !(z63g_acq32(g+Z63_G_TX)|z63g_acq32(g+Z63_G_TX+4u)|z63g_acq32(g+Z63_G_TX+8u)|z63g_acq32(g+Z63_G_TX+12u));
@@ -506,7 +660,7 @@ static inline __attribute__((always_inline)) u32 og_replan_ok(u64 p,u32 lower) {
  * form, latch and plan mode to 0 first, a barrier, then the tables to stock, before the stock
  * applier and the plan it starts (per-frame rule: the plan post-fix never lowers, so this applier
  * call is where a held plan ends in movie view). */
-__attribute__((noinline)) u32 og_replan_step(u64 p) {
+__attribute__((noinline,minsize)) u32 og_replan_step(u64 p) {
     if(!og_replan_ok(p,1))return 0x100u;
     u32 ph=z63g_act_enter(p,G10);
     if(!ph)return 0x100u;
@@ -574,10 +728,17 @@ OG_LOAD_P
  * (OG_TWIN), so a differ that stock routes to its in-place path (0x40F68218 -> 0x40F69BB4) cannot
  * be forced again on every step. Every other case: stock's x0 unchanged. Stores nothing but
  * OG_TWIN (no reason bit: the old layout's bit 31 of 0xA03D814E8 is not written). */
+#ifdef Z63_TARGET_C200
+#define OG_LV_MODE     0xa03d7c4acull
+#define OG_LV_PHASE    0xa03d7c4ccull
+#define OG_LV_OVERRIDE 0xa03d7c86cull
+#define OG_LV_HOLD     0xa03d7d4f4ull
+#else
 #define OG_LV_MODE     0xa03d804acull
 #define OG_LV_PHASE    0xa03d804ccull
 #define OG_LV_OVERRIDE 0xa03d8086cull
 #define OG_LV_HOLD     0xa03d814f4ull
+#endif
 u64 g10_twin_cmp(OG_ARGS) {
     u64 p=z63g_page();
     u64 r=stock_og_compare(OG_PASS);
@@ -621,9 +782,6 @@ u64 g10_twin_cmp(OG_ARGS) {
  * Photo Q (pipeline class 5 among it) is read again just before the latch store; a switch to movie
  * view between that read and the store is the same window the core's own entry-word store has
  * under Q. */
-#define OG_PIPE_STATE 0xa03d42100ull
-#define OG_PIPE_CLASS 0xa03d42108ull
-#define OG_CAPTURE    0xa048bb044ull
 static inline __attribute__((always_inline)) u32 og_photo_q(void) {
     return z63g_ld32(OG_PIPE_STATE)==2u&&z63g_ld32(OG_PIPE_CLASS)==5u&&z63g_ld32(OG_MOVIE_WORD)!=1u&&
            !z63g_ld32(OG_CAPTURE)&&!z63g_ld32(OG_MOVIE_WORK)&&!z63g_ld32(OG_MOVIE_OUT);

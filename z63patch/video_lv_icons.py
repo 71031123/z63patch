@@ -22,11 +22,11 @@ import json
 from pathlib import Path
 import struct
 import zlib
-from .image import Image, require, sha
+from .image import Image, require, sha, TARGET
 from .deflate import fixed_zlib
 from . import video_icons
 
-PROFILE=Path(__file__).resolve().parents[1]/'profiles/z6iii-c201-video-lv-icons.json'
+PROFILE=Path(__file__).resolve().parents[1]/f'profiles/z6iii-{TARGET}-video-lv-icons.json'
 SIGNATURE=b'\x89PNG\r\n\x1a\n'
 
 

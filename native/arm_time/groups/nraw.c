@@ -46,8 +46,13 @@ typedef uint32_t u32;typedef uint64_t u64;
 #define BUDGET_FINE 1u
 #define BUDGET_NORMAL 7u
 #define BUDGET_BASIC 0u
+#ifdef Z63_TARGET_C200
+#define GLOBAL_ROW 0xa03321c10ull          /* the rate row task copies at movie-subsystem start (C2.00) */
+#define DESCRIPTOR 0xa03d272e0ull          /* the TENC descriptor (C2.00) */
+#else
 #define GLOBAL_ROW 0xa03325c10ull          /* the rate row task 0x40D2518C copies at movie-subsystem start */
 #define DESCRIPTOR 0xa03d2b2e0ull          /* the TENC descriptor setup 0x40E6C048 fills (+0xB8 at 0x40E6C078) */
+#endif
 #define HOLD (Z63_STATE_G6+0u)             /* Anchor value word (gate_api.h) */
 
 u32 stock_setting_get(u32 key);

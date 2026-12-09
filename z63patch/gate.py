@@ -36,7 +36,7 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from .image import Image, require, MAIN_SHA256
+from .image import Image, require, MAIN_SHA256, TARGET
 from .gate_linker import link
 from . import arm_time as A
 from . import gate_groups as GG
@@ -53,7 +53,9 @@ CORE_SYMBOLS = ('z63_entry', 'z63_armed', 'z63_enter', 'z63_leave', 'z63_admit',
 # `b z63_update_denied`, so no firmware update can start; installed first, never restored.
 # (address, stock B target, purpose)
 F_PIN = 4
-UPDATE_DENY = ((0x410143EC, 0x41014ED4, 'update deny 1'),
+UPDATE_DENY = ((0x410142C4, 0x41014DAC, 'update deny 1'),
+               (0x41014304, 0x41015364, 'update deny 2')) if TARGET == 'c200' else (
+               (0x410143EC, 0x41014ED4, 'update deny 1'),
                (0x4101442C, 0x4101557C, 'update deny 2'))
 RECORD = A.S6_RECORD
 CORE_DEFINES = ['-Os', '-mno-outline']    # the core only (groups keep -O2); gate.c gives its card-detect half minsize; no machine outliner
@@ -84,6 +86,10 @@ def resolve(names, extra=()):
         missing = [d for d in g.requires if d not in ids]
         require(not missing, f'{g.name} requires groups {missing} not in the composition')
         require(not g.test_only or extra, f'{g.name} is a test-only group')
+    try:
+        GG.check_record_format(groups)           # one record format for every settings-record reader
+    except ValueError as e:
+        require(False, str(e))
     used = 0
     for g in groups:
         if g.state:
@@ -103,7 +109,8 @@ def check_state_header():
 
 
 def _compile(compiler, source, defines, includes, out):
-    run = subprocess.run([compiler, *A.FLAGS, '-ffixed-x18', *defines, *[f'-I{i}' for i in includes],
+    tdef = ['-DZ63_TARGET_C200'] if TARGET == 'c200' else []
+    run = subprocess.run([compiler, *A.FLAGS, '-ffixed-x18', *tdef, *defines, *[f'-I{i}' for i in includes],
                           '-c', str(source), '-o', str(out)], capture_output=True, text=True)
     require(run.returncode == 0, run.stderr)
     return out.read_bytes()
@@ -323,6 +330,8 @@ def build_header(groups, contributors, site_map, records, batch=None, group_symb
         lines.append(f'#define Z63_BATCH {batch}u')
     roles = site_roles(groups, site_map)
     for name in site_map:
+        if not site_map[name].declare_unused and name not in contributors:
+            continue
         items = ' '.join(f'X({gid},{h})' for gid, h in contributors.get(name, ()))
         lines.append(f'#define Z63_SITE_{name.upper()}_CONTRIBUTORS(X) {items}')
         for role, members in roles[name].items():
@@ -393,6 +402,8 @@ def header_g10(groups):
     require(len(caps) <= 1, 'more than one nraw_budget pass cap')
     if caps:
         out.append(f'#define Z63_NRAW_BUDGET_CAP {caps[0]}')
+    if any(g.id == 15 for g in groups):
+        out.append('#define Z63_G15_POLL 1')
     return out
 
 
@@ -404,7 +415,14 @@ def compile_core(groups, contributors, site_map, records, hooks, compiler='clang
         (p / 'gate_sites.inc').write_text(inc)
         raw = _compile(compiler, ROOT / 'native/arm_time/gate.c', CORE_DEFINES, [p, ROOT / 'native/arm_time'], p / 'gate.o')
     slots = {GG.CARD_SECTION: list(GG.CARD)}
-    code, sections, symbols, relocations = link(raw, base=GG.CORE_LO, end=GG.CORE_END, externals=hooks, slots=slots)
+    stock = {k: v for n in contributors for k, v in site_map[n].stock_calls.items()}
+    extra_ext = {}
+    if group_symbols:
+        for syms in group_symbols.values():
+            if 'z63_g15_poll' in syms:
+                extra_ext['z63_g15_poll'] = int(syms['z63_g15_poll']['va'], 16)
+                break
+    code, sections, symbols, relocations = link(raw, base=GG.CORE_LO, end=GG.CORE_END, externals={**stock, **hooks, **extra_ext}, slots=slots)
     require(int(symbols['z63_entry']['va'], 16) == GG.CORE_LO, 'z63_entry is not first')
     require(GG.CORE_LO + len(code) <= GG.CORE_END, 'gate core ends above 0x401A5000')
     card = bytes(slots[GG.CARD_SECTION][2]) if len(slots[GG.CARD_SECTION]) == 3 else b''
@@ -441,7 +459,7 @@ def records(image, groups, site_map, contributors, core_symbols, group_symbols):
                 require(stock == old, f'site {name}: stock word at {at:#x} changed')
                 new = adapter if s.kind == 'data64' else A.branch(at, adapter, s.link)
                 rows.append(dict(kind=s.kind, cls=s.cls, address=at, old=old, new=new, tx=0,
-                                 groups=sum(1 << gid for gid, _ in members), set=s.set, rank=s.rank, wrapper=s.wrapper,
+                                 groups=sum(1 << gid for gid, _ in members), set=s.set, rank=s.rank_of(at), wrapper=s.wrapper,
                                  needs_q=s.needs_q, all_or_none=False, owner=f'site {name}', purpose=s.purpose))
         for r in g.records:
             if r.kind == 'data16':

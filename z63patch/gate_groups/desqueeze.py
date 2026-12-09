@@ -42,23 +42,35 @@ Switches (the one place to change them; each is a camera-emulator item, G10-PLAY
   OG_LIT_BASIS: R-PLAY-4. 'wide' (default): lit points rescaled from 9W/16 (576), the old
     combined monitor build. 'photo': with open gate on, from round(2W/3), the 3:2 basis of the
     photo layout 10c's lit record selects, as the old viewfinder rule did."""
-from . import Group, Code, Shared, bl_word
+from . import Group, Code, Shared, bl_word, TARGET
 
 OG_AF_REFERENCE = 'native'         # R-PLAY-5: 'native' (old combined) or 'open_gate'
 OG_LIT_BASIS = 'wide'              # R-PLAY-4: 'wide' (old combined, 576) or 'photo' (3:2)
 
 STAGES = {'s7-desqueeze': ('marker', 'menu', 'desqueeze')}
 
-WINDOW_LEAF, MEMCMP, AF_RECT, TOUCH, GUI_REFRESH = 0x411894D8, 0x4163B3C0, 0x40394E88, 0x4045C1FC, 0x403A4BF0
-PB_FIT, LIT_THUNK, SET_RECT, PREVIEW = 0x4074AA30, 0x403FF1B0, 0x40409F5C, 0x408250C8
-WINDOW_SITES = (0x40F1BAD4, 0x40F1E160)
-MASK_SITES = (0x40F1B7F0, 0x40F1B880)
-MASK_POINT = 0x40F1B9EC            # mov w25,w22 (the old layout's record)
-AF_SITES = (0x40394324, 0x403944FC, 0x403945F4, 0x40395064)
-TOUCH_SITES = (0x4045BE6C, 0x4045BF3C, 0x4045BF54, 0x4045BF60, 0x4045C0A8)
-FIT_SITES = (0x4074FDD4, 0x4074FDEC, 0x4074FE04, 0x4074FE1C, 0x40750880, 0x40750898, 0x407508B0, 0x407508C8)
-LIT_SITES = (0x40394368,)
-NAV_SITES = (0x40429A64,)
+if TARGET == 'c200':
+    WINDOW_LEAF, MEMCMP, AF_RECT, TOUCH, GUI_REFRESH = 0x41188F00, 0x4163A740, 0x40394E88, 0x4045C1F4, 0x403A4BF0
+    PB_FIT, LIT_THUNK, SET_RECT, PREVIEW = 0x4074A760, 0x403FF1B0, 0x40409F5C, 0x40824DFC
+    WINDOW_SITES = (0x40F1BAA4, 0x40F1E130)
+    MASK_SITES = (0x40F1B7C0, 0x40F1B850)
+    MASK_POINT = 0x40F1B9BC
+    AF_SITES = (0x40394324, 0x403944FC, 0x403945F4, 0x40395064)
+    TOUCH_SITES = (0x4045BE64, 0x4045BF34, 0x4045BF4C, 0x4045BF58, 0x4045C0A0)
+    FIT_SITES = (0x4074FB04, 0x4074FB1C, 0x4074FB34, 0x4074FB4C, 0x407505B0, 0x407505C8, 0x407505E0, 0x407505F8)
+    LIT_SITES = (0x40394368,)
+    NAV_SITES = (0x40429A5C,)
+else:
+    WINDOW_LEAF, MEMCMP, AF_RECT, TOUCH, GUI_REFRESH = 0x411894D8, 0x4163B3C0, 0x40394E88, 0x4045C1FC, 0x403A4BF0
+    PB_FIT, LIT_THUNK, SET_RECT, PREVIEW = 0x4074AA30, 0x403FF1B0, 0x40409F5C, 0x408250C8
+    WINDOW_SITES = (0x40F1BAD4, 0x40F1E160)
+    MASK_SITES = (0x40F1B7F0, 0x40F1B880)
+    MASK_POINT = 0x40F1B9EC            # mov w25,w22 (the old layout's record)
+    AF_SITES = (0x40394324, 0x403944FC, 0x403945F4, 0x40395064)
+    TOUCH_SITES = (0x4045BE6C, 0x4045BF3C, 0x4045BF54, 0x4045BF60, 0x4045C0A8)
+    FIT_SITES = (0x4074FDD4, 0x4074FDEC, 0x4074FE04, 0x4074FE1C, 0x40750880, 0x40750898, 0x407508B0, 0x407508C8)
+    LIT_SITES = (0x40394368,)
+    NAV_SITES = (0x40429A64,)
 from .sites.pb_preview import PREVIEW_SITES   # shared site pb_preview (G10, G7)
 
 
@@ -106,3 +118,6 @@ GROUP = Group(
     replay_tests=('tests/test_arm_time_s7_desqueeze.py',),
     movie_publish=True)   # Display only; a ratio change published in idle movie view is taken by the
                           # next view pass (mask) and window call; nothing recorded depends on it
+
+from . import all2_variant as _all2_variant   # noqa: E402
+VARIANTS = (_all2_variant(GROUP),)

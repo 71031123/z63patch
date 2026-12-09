@@ -73,13 +73,24 @@ typedef uint8_t u8;typedef uint16_t u16;typedef uint32_t u32;typedef uint64_t u6
 
 #define G7 7u
 #define G10 10u
+#ifdef Z63_TARGET_C200
+#define PIPE_STATE    0xa03d3e100ull
+#define PIPE_CLASS    0xa03d3e108ull
+#else
 #define PIPE_STATE    0xa03d42100ull  /* live-view pipeline state (2 running) */
 #define PIPE_CLASS    0xa03d42108ull  /* live-view pipeline class (0x410538FC) */
+#endif
 #define G7_MOVIE_CLASSES (1u<<6|1u<<7|1u<<8|1u<<9|1u<<10|1u<<11)  /* the movie path of 0x410538FC */
 #define G7_PHOTO_CLASSES (1u<<5|1u<<12)                           /* photo live view, still capture */
+#ifdef Z63_TARGET_C200
+#define GLOBAL_WINDOW 0xa03d71e70ull  /* the global view record's rectangle (C2.00) */
+#define GUI_LV        0xa03390d80ull  /* the GUI's copy of the live-view window (C2.00) */
+#define INSET_TABLE   0x44b18238ull   /* per-output lit-point inset (s16, C2.00) */
+#else
 #define GLOBAL_WINDOW 0xa03d75e78ull  /* the global view record's rectangle */
 #define GUI_LV        0xa03394d80ull  /* the GUI's copy of the live-view window */
 #define INSET_TABLE   0x44b189a8ull   /* per-output lit-point inset (s16) */
+#endif
 #define R16(a) (*(volatile const u16 *)(uintptr_t)(a))
 #define ST32(p,o) (*(volatile u32 *)(uintptr_t)((p)+Z63_STATE_G7+(o)))
 
@@ -108,10 +119,17 @@ u64 stock_set_rect(u64,u64,u64,u64,u64,u64,u64,u64);  /* 0x40409F5C set rect (by
 #ifndef G7_OG_LIT_BASIS
 #define G7_OG_LIT_BASIS 0
 #endif
+#ifdef Z63_TARGET_C200
+#define G7_READINESS  0xa048b6d20ull
+#define PB_CURRENT    0xa0487d510ull
+#define NAV_CLASS     0xa03437db0ull
+#define NAV_ASPECT    0xa03437f0cull
+#else
 #define G7_READINESS  0xa048bb160ull  /* movie-recording readiness: G10's reader rule (g7_og), view fallback */
 #define PB_CURRENT    0xa04881950ull  /* playback: current record, media id +0, loaded byte +0x14 */
 #define NAV_CLASS     0xa0343bdb0ull  /* navigator class byte (1: 16:9 inset) */
 #define NAV_ASPECT    0xa0343bf0cull  /* navigator aspect byte (4: 16:9, 3, 2, else 3:2) */
+#endif
 #define NAV_TABLE     0x42ba4740ull   /* 16 records of 32 B: rects at +0 (3:2), +8, +0x10, +0x18 (16:9) */
 
 static const u16 g7_numerator[8]={100,125,130,133,150,160,180,200};
@@ -150,27 +168,39 @@ __attribute__((noinline)) static u32 g7_og(u64 p){
  * Every other pass decides as before (latch hold rule, published word). A re-plan refused at the
  * applier (ACT or TX counted at that instant) leaves the window one state ahead until the next pass
  * (record key, card event, lever). */
+#ifdef Z63_TARGET_C200
+#define G7_STORED     0xa03f0aef4ull
+#define G7_CAPTURE    0xa048b6c04ull
+#define G7_MOVIE_WORK 0xa03320ce0ull
+#define G7_MOVIE_OUT  0xa03320dc8ull
+#else
 #define G7_STORED     0xa03f0eef4ull  /* = Z63S_WORD: the stored settings word */
+#define G7_CAPTURE    0xa048bb044ull
 #define G7_MOVIE_WORK 0xa03324ce0ull
 #define G7_MOVIE_OUT  0xa03324dc8ull
+#endif
 static u32 g7_menu_pass(u64 p){
-    if(z63g_ld32(G7_READINESS)!=1u)return 0;
     u32 c=z63g_ld32(PIPE_CLASS),bit=c<32u?1u<<c:0u;
     if(z63g_ld32(PIPE_STATE)==2u&&(bit&(G7_MOVIE_CLASSES|G7_PHOTO_CLASSES)))return 0;
-    if(z63g_ld32(G7_MOVIE_WORK)||z63g_ld32(G7_MOVIE_OUT))return 0;
+    if(z63g_ld32(G7_CAPTURE)||z63g_ld32(G7_MOVIE_WORK)||z63g_ld32(G7_MOVIE_OUT))return 0;
     return z63g_phase(p,2u)==Z63_LIVE;
 }
 /* G10's latch holds an open-gate kind (the geometry the readers give while readiness is 1). */
 static u32 g7_og_latched(u64 p){
     if(!z63g_phase(p,G10))return 0;
     u32 k=z63g_peer_state(p,Z63_STATE_G10)[1];
+#ifdef Z63_TARGET_C200
+    return k==6u||k==4u||k==2u;
+#else
     return k==6u||k==4u;
+#endif
 }
 #define G7_ROWS_169_Y0 54u    /* stock 16:9 movie window rows (class 1, output 0, GUI 1024 x 682) */
 #define G7_ROWS_169_Y1 630u
-/* Open gate for the window and mask adapters: the coming plan at a menu-close pass, else g7_og. */
+/* Open gate for the window and mask adapters: the coming plan at a menu-close pass (when
+ * readiness is 1, matching g10_replan), else g7_og. */
 static u32 g7_og_pass(u64 p,u32 menu){
-    if(!menu||z63g_phase(p,G10)!=Z63_LIVE)return g7_og(p);
+    if(!menu||z63g_ld32(G7_READINESS)!=1u||z63g_phase(p,G10)!=Z63_LIVE)return g7_og(p);
     return og_rule_replan_kind(z63g_peer_state(p,Z63_STATE_G10),z63g_acq32(G7_STORED))!=0u;
 }
 
@@ -222,6 +252,8 @@ u64 g7_view_window(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7){
     if(e) {
         volatile struct g7_rect *w=(volatile struct g7_rect *)(uintptr_t)a3;
         u32 native=(u32)w->y0|(u32)w->y1<<16,movie=g7_view(p,1),menu=g7_menu_pass(p);
+        u32 pc=z63g_ld32(PIPE_CLASS),pbit=pc<32u?1u<<pc:0u;
+        if(!movie&&(u32)a0==0&&(u32)a1==1u&&!(pbit&G7_PHOTO_CLASSES)){movie=1;ST32(p,12)=1;}
         if(menu)e=z63g_acq32(G7_STORED);
         /* Open gate (R-PLAY-2): the movie window is the 3:2 rows 0..682 before the ratio; the
          * recorded native rows stay the stock ones read above, as the old layout recorded them. */
@@ -238,7 +270,7 @@ u64 g7_view_window(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7){
         }
         if(og&&full&&(u32)a1<=1&&w->y1>w->y0&&w->y1<=682) {
             w->y0=0;w->y1=682;
-        } else if(movie&&menu&&full&&(u32)a1<=1u&&w->y0==0&&w->y1==682&&g7_og_latched(p)) {
+        } else if(movie&&menu&&z63g_ld32(G7_READINESS)==1u&&full&&(u32)a1<=1u&&w->y0==0&&w->y1==682&&g7_og_latched(p)) {
             /* Lowering at the menu-close pass (emulator: regular pick or H.265 after 3:2):
              * stock's window follows G10's readers, which still hold the open-gate latch at this
              * pass (readiness 1): its class helper 0x40F1DF90 takes the aspect from the dims query
@@ -447,17 +479,74 @@ u64 g7_lit(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7){
     return r;
 }
 
+/* ---- playback output slot cap (hybrid EVF Pool-7 0x17BB00 + general HDMI cap) ---- */
+#define G7_PB_SLOT 0x20F800u
+static s32 g7_s16(const volatile u8 *b){return (s32)(s16)(u16)((u32)b[0]|(u32)b[1]<<8);}
+static void g7_put_s16(volatile u8 *b,s32 v){b[0]=(u8)v;b[1]=(u8)((u32)v>>8);}
+static u32 g7_pb_pitch(u32 w){return (3u*(w/3u)+63u)&~63u;}
+static u64 g7_pb_bytes(const volatile u8 *r){
+    s32 w=g7_s16(r+0xa)-g7_s16(r+6),h=g7_s16(r+0xc)-g7_s16(r+8);
+    if(w<=0||h<=0)return 0;
+    return (u64)g7_pb_pitch((u32)w)*(u64)(u32)h*3u/2u;
+}
+__attribute__((noinline)) static void g7_pb_cap(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7){
+    volatile u8 *result=(volatile u8 *)(uintptr_t)a4;
+    const volatile u8 *window=(const volatile u8 *)(uintptr_t)a3;
+#ifdef Z63_TARGET_C200
+    /* Preserve Phase 9 EVF Pool-7 0x17BB00 (1200x800, stride 1216 -> 0x164400) ceiling. */
+    s32 wx0=g7_s16(window+6),wy0=g7_s16(window+8);
+    s32 wx1=g7_s16(window+0xa),wy1=g7_s16(window+0xc);
+    s32 ww=wx1-wx0,wh=wy1-wy0;
+    u32 st=(u32)result[2]|(u32)result[3]<<8,rh=(u32)result[4]|(u32)result[5]<<8;
+    if(ww<=1600&&ww>=1200&&wh>=800) {
+        if(st*rh>0xfd200u||g7_pb_bytes(result)>0x17bb00u) {
+            u32 nw=1200u,nh=800u,nst=1216u;
+            s32 nx0=wx0+(((ww-(s32)nw)>>1)&~1),ny0=wy0+(((wh-(s32)nh)>>1)&~1);
+            g7_put_s16(result+2,(s32)nst);
+            g7_put_s16(result+4,(s32)nh);
+            g7_put_s16(result+6,nx0);
+            g7_put_s16(result+8,ny0);
+            g7_put_s16(result+0xa,nx0+(s32)nw);
+            g7_put_s16(result+0xc,ny0+(s32)nh);
+        }
+        return;
+    }
+#endif
+    u64 need=g7_pb_bytes(result);
+    if(need<=G7_PB_SLOT)return;
+    u8 own[0x1c]={0};
+    stock_pb_fit(a0,a1,a2,a3,(u64)(uintptr_t)own,a5,a6,a7);
+    u64 limit=g7_pb_bytes(own);
+    if(limit<G7_PB_SLOT)limit=G7_PB_SLOT;
+    if(need<=limit)return;
+    s32 x0=g7_s16(result+6),y0=g7_s16(result+8);
+    u32 w=(u32)(g7_s16(result+0xa)-x0),h=(u32)(g7_s16(result+0xc)-y0);
+    u32 h2=(u32)(2u*limit/(3u*(u64)g7_pb_pitch(w)))&~7u;
+    u32 w2=3u*h2/2u;
+    if(w2>w)w2=w;
+    w2&=~15u;
+    s32 nx0=x0+(s32)((w-w2)/2u),ny0=(y0+(s32)((h-h2)/2u))&~1;
+    g7_put_s16(result+2,(s32)((w2+63u)&0xffc0u));
+    g7_put_s16(result+4,(s32)h2);
+    g7_put_s16(result+6,nx0);
+    g7_put_s16(result+8,ny0);
+    g7_put_s16(result+0xa,nx0+(s32)w2);
+    g7_put_s16(result+0xc,ny0+(s32)h2);
+}
+
 /* ---- movie playback fit 0x4074AA30(media w, media h, mode, window record, result) ----
  * After the stock fit a result at most 1280 wide gets the height 8*round(h/(8S)), centred. The
  * published ratio applies whatever the current view, as on Z8. */
 u64 g7_pb_fit(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7){
     u64 p;u32 ph=g7_live(&p);
-    u64 media_h=a1;
+    u64 media_w=a0,media_h=a1,mode=a2;
     /* An open-gate clip (G10's play latch) is fitted as 3:2: (3, 2, 1), the old layout's fit
      * arguments (R-PLAY-1); the ratio below still tests the caller's own media height. */
-    if(ph&&g7_og_play(p)){a0=3;a1=2;a2=1;}
+    u32 og_play=ph&&g7_og_play(p);
+    if(og_play){a0=3;a1=2;a2=1;}
     u64 r=stock_pb_fit(a0,a1,a2,a3,a4,a5,a6,a7);
     volatile u8 *result=(volatile u8 *)(uintptr_t)a4;const volatile u8 *window=(const volatile u8 *)(uintptr_t)a3;
+    if(og_play&&result&&window&&result[0])g7_pb_cap(media_w,media_h,mode,a3,a4,a5,a6,a7);
     if(!ph||!result||!window||!(u32)media_h||!z63g_act_enter(p,G7))return r;
     u64 e=z63g_effective(p);
     u32 setting=e?g7_setting(e):0;

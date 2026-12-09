@@ -138,87 +138,81 @@ typedef uint8_t u8;typedef uint16_t u16;typedef uint32_t u32;typedef uint64_t u6
 #define Z63_PUBCB_COUNT 0
 #endif
 
-/* Stock C2.01 addresses (each checked against the image by the builder). */
+/* Stock addresses (each checked against the image by the builder). */
 #define POLL              0x403277c0ull
 #define HOOK              0x4032768cull
 #define GUARD             0x40194f00ull
 #define ANCHOR            0x40194ff0ull
 #define RANGE_LO          0x401a0000ull
 #define HEADER            0x401fff00ull
+#ifdef Z63_TARGET_C200
+#define DETECT            0xa03059aa0ull
+#define CAPTURE_WORK      0xa048b6c04ull
+#define MOVIE_WORK        0xa03320ce0ull
+#define MOVIE_OUTSTANDING 0xa03320dc8ull
+#define PIPELINE_STATE    0xa03d3e100ull
+#define PIPELINE_CLASS    0xa03d3e108ull
+#define STILLS_HISTORY    0xa03d7d09cull
+#define STILLS_WRITER     0xa03d43ac8ull
+#define MOVIE_VIEW        0xa048b6d20ull
+#define SWITCHES          0xa03367db0ull
+#define UPDATE_CLIENT     0xa0406fc60ull
+#define PINS_CLOSED       0xa02fb07f8ull
+#define UPDATER_BUSY      0xa0305121cull
+#define SETTINGS_WORD     0xa03f0aef4ull
+#define WAKE_FLAG         0xa035d5fb8ull
+#define ITEMS_STOCK       0x43cb31e8ull
+#define HEAP_LOCK         0xa04ee2a40ull
+#define HEAP_FREE_HEAD    0xa04ee29e8ull
+#define HEAP_USED_HEAD    0xa04ee29f0ull
+#define HEAP_GUARD_FLAG   0xa04ee2a00ull
+#define HEAP_NODES        0xa04ee2a58ull
+#define ROOT              0xa04f08000ull
+#define TABLES_END        0xa04fc8000ull
+#else
 #define DETECT            0xa0305daa0ull /* +0 enable; slot record 0 at +4: +1 sample, +8 event sent */
 #define CAPTURE_WORK      0xa048bb044ull
 #define MOVIE_WORK        0xa03324ce0ull
 #define MOVIE_OUTSTANDING 0xa03324dc8ull
 #define PIPELINE_STATE    0xa03d42100ull
 #define PIPELINE_CLASS    0xa03d42108ull
-/* Stills work the movie-only CAPTURE_WORK does not show. Both
- * BSS, 0 from power-on; 0 in the emulator in idle photo view in every release mode the dial reaches
- * (S, CL, CH, CH+, C15, C30, C60, C120, self-timer), in idle movie view (class 7) and across a
- * single shot; static: the absolute-address sweep (a lower bound) finds no writer but the sites
- * below. busy = nonzero: a positive form, so a
- * value we have not seen can only delay arming, publication and disarm, never allow them.
- *  STILLS_HISTORY: pre-release history count; +1 at 0x40F5B42C per frame entering history (frame
- *   state +0x44 == 1), -1 at 0x40F5BA18 per frame submitted by the drain and at 0x40F67314 per frame
- *   discarded. Nonzero = frames held for a pre-release (C15..C120) capture.
- *  STILLS_WRITER: the still writer's handoff slot (u64 job pointer); stored at 0x40E92A80 with event
- *   0xA03D43D30 when a job is handed to the writer step 0x40E83A28, cleared only at 0x40E92B20 once
- *   the writer step has signalled completion (every other path of 0x40E92AA4 returns "retry" with
- *   the slot kept). Nonzero = a stills card write in progress. */
 #define STILLS_HISTORY    0xa03d8109cull
 #define STILLS_WRITER     0xa03d47ac8ull
-/* Movie-recording READINESS (0 cannot record, 1 can; the result word of 0x4075969C): 0 in photo
- * view, and also in movie view with no card, a full or failed card, or N-RAW / ProRes RAW on a card
- * that is not exFAT (analysis z63-movie-word-20261112). Not a movie-view signal: only quiet() reads
- * it, where it is redundant (photo view always reads 0). */
 #define MOVIE_VIEW        0xa048bb160ull
-/* QM (movie-view arming): z63patch/gate_groups
- * QM_CLASSES (Z63_QM_CLASSES), SWITCHES / RECORD_BUTTON. */
-/* The GUI app controller (z63patch/gate_groups GUI_*; switches IMENU_CLOSED -> Z63_QM_IMENU and
- * SHOOTING_SCREEN -> Z63_QM_SCREEN). Stock reaches the object only by the literal of getter
- * 0x40D59224; its init 0x40D5A610 stores the self pointer (+0x660, 0x40D5A694) and registers the
- * handler 0x40D5A6B0 that writes the current app id (+0x6C8, 0x40D5A950: 9 shooting screen, 0xD
- * i-menu, 5 menu, 6 playback); hold bit 2 of +0x680 is set while the posted id is 0xD or 0x11
- * (0x40D5D444, cleared 0x40D5B370). The builder and the verifier pin those stock words. */
+#define SWITCHES          0xa0336bdb0ull /* switch snapshot; bit 0x2000 the record button (SW1) */
+#define UPDATE_CLIENT     0xa04073c70ull
+#define PINS_CLOSED       0xa02fb47f8ull
+#define UPDATER_BUSY      0xa0305521cull
+#define SETTINGS_WORD     0xa03f0eef4ull /* item 0x0F0B storage: read only, never written */
+#define WAKE_FLAG         0xa035d9fb8ull
+#define ITEMS_STOCK       0x43cb3868ull
+#define HEAP_LOCK         0xa04ee7240ull
+#define HEAP_FREE_HEAD    0xa04ee71e8ull
+#define HEAP_USED_HEAD    0xa04ee71f0ull
+#define HEAP_GUARD_FLAG   0xa04ee7200ull
+#define HEAP_NODES        0xa04ee7258ull
+#define ROOT              0xa04f10000ull
+#define TABLES_END        0xa04fd0000ull
+#endif
 #define GUI_OBJECT        0xa0282e8c8ull
 #define GUI_SELF          0xa0282ef28ull /* u64 +0x660: GUI_OBJECT once initialised */
 #define GUI_HOLD          0xa0282ef48ull /* u32 +0x680: bit 2 i-menu (0xD / 0x11) hold */
 #define GUI_APP           0xa0282ef90ull /* u32 +0x6C8: the current app id */
 #define GUI_SHOOTING      9u
 #define GUI_IMENU         0xdu
-#define SWITCHES          0xa0336bdb0ull /* switch snapshot; bit 0x2000 the record button (SW1) */
 #define RECORD_BUTTON     0x2000u
-/* Update signals (stock C2.01, all BSS, 0 at idle):
- *  UPDATE_CLIENT, PINS_CLOSED: nonzero once an update has started; never cleared.
- *  UPDATER_BUSY bit 0x400: also set and cleared by ordinary update checks, so it is treated as
- *    activity in settled() (arming waits), not as an update. */
-#define UPDATE_CLIENT     0xa04073c70ull
-#define PINS_CLOSED       0xa02fb47f8ull
-#define UPDATER_BUSY      0xa0305521cull
 #define UPDATE_DENIED     2              /* z63_update_denied's status: see z63_update_denied */
-#define SETTINGS_WORD     0xa03f0eef4ull /* item 0x0F0B storage: read only, never written */
-/* Start-up's copy-skip decision (u32, .bss, stored once per start by 0x40D70FAC from 0xA035D9F00):
- * 1 when the W1-W3 text copies were skipped (standby wake, read 1 on a camera), 0 after a
- * power-switch start (read 0). Only read. */
-#define WAKE_FLAG         0xa035d9fb8ull
 #define ITEMS_POINTER     Z63_P
-#define ITEMS_STOCK       0x43cb3868ull
 #define ITEMS_COUNT       0xa028cae30ull
 #define ROWS              45u
 #define ROW_BYTES         44u
 #define FEATURE_OFF       0x840u
 #define STATE_OFF         Z63_STATE_OFF
 #define STATE_MAGIC       0x3650365au    /* "Z6P6" */
-#define HEAP_LOCK         0xa04ee7240ull
-#define HEAP_FREE_HEAD    0xa04ee71e8ull
-#define HEAP_USED_HEAD    0xa04ee71f0ull
-#define HEAP_GUARD_FLAG   0xa04ee7200ull
-#define HEAP_NODES        0xa04ee7258ull
 #define TEXT_LO           0x40200000ull
 #define TEXT_HI           0x41800000ull
 #define DATA_LO           0xa02808000ull
 #define DATA_HI           0xa05000000ull
-#define ROOT              0xa04f10000ull
-#define TABLES_END        0xa04fd0000ull
 #define RAM_LO            0xa00000000ull
 #define RAM_HI            0xa40000000ull
 #define PAGE_HI           Z63_PAGE_HI
@@ -399,10 +393,17 @@ __asm__(
 "Z63_STOCK stock_heap_alloc,0x0d08,0x4017\n"
 "Z63_STOCK stock_heap_trylock,0x2f0c,0x4017\n"
 "Z63_STOCK stock_heap_unlock,0x2f10,0x4017\n"
+#ifdef Z63_TARGET_C200
+"Z63_THUNK z63_capture_dispatch,0,0x5784,0x4075\n"
+"Z63_THUNK z63_movie_dispatch,1,0x2760,0x40d2\n"
+"Z63_THUNK z63_pipeline_drain,2,0x0c5c,0x40e8\n"
+"Z63_THUNK z63_pipeline_configure,3,0xfcf0,0x40e7\n"
+#else
 "Z63_THUNK z63_capture_dispatch,0,0x5a54,0x4075\n"
 "Z63_THUNK z63_movie_dispatch,1,0x2770,0x40d2\n"
 "Z63_THUNK z63_pipeline_drain,2,0x0c74,0x40e8\n"
 "Z63_THUNK z63_pipeline_configure,3,0xfd08,0x40e7\n"
+#endif
 );
 /* The target of the two pinned deny words. Both are tail branches, so `ret` returns to the
  * caller with status UPDATE_DENIED (2), which stock firmware treats as a failed update start;
@@ -932,6 +933,16 @@ NOINLINE static u64 page_prepare(u32 requested,u32 groups,u32 deferred) {
     s->version=7;s->self=p;s->build=R64(HEADER+8);s->groups=groups;
     __atomic_store_n(&s->magic,STATE_MAGIC,__ATOMIC_RELEASE);
     u64 g=p+GATE_OFF;
+#ifdef Z63_G15_POLL
+    if((groups>>15)&1u) {
+        u64 p15=heap_page();
+        if(p15&&page_like(p15)&&data_identity(p15)) {
+            volatile u8 *d15=(volatile u8 *)(uintptr_t)p15;
+            for(u32 i=0;i<4096;i++)d15[i]=0;
+            W64(p+Z63_P15_OFF,p15);
+        }
+    }
+#endif
     W64(g+G_SELF,p);W64(g+G_BUILD,R64(HEADER+8));
     W32(g+G_REQUESTED,requested);W32(g+G_DROPPED,requested&~groups&~deferred);W32(p+DEFER_OFF,deferred);
     st_rel32(g+G_WORD,P_CLOSED);
@@ -1770,12 +1781,15 @@ Z63_BREAKCBS(Z63_X_DECLARE_BCB)
 NOINLINE static void break_callbacks(u64 page,u32 broken) {
     u64 a=page+Z63_RAISE_OFF;
     u32 w=R32(a),need=broken&~(w>>16)&R32(page+STATE_OFF+28),done=0;
-    if(!need||R32(MOVIE_WORK)||R32(MOVIE_OUTSTANDING)||counted(page+GATE_OFF))return;
+    if(!need||R32(CAPTURE_WORK)||R32(MOVIE_WORK)||R32(MOVIE_OUTSTANDING)||counted(page+GATE_OFF))return;
 #define Z63_X_BCB(g,f) if(((need>>(g))&1u)&&!f(page))done|=1u<<(16+(g));
     Z63_BREAKCBS(Z63_X_BCB)
 #undef Z63_X_BCB
     if(done)(void)x_cas32(a,w,w|done);     /* lost (a raise meanwhile): run again, idempotent */
 }
+#endif
+#ifdef Z63_G15_POLL
+void z63_g15_poll(u64 page);
 #endif
 static void gate_poll(u64 page) {
     u64 G=page+GATE_OFF;
@@ -1799,7 +1813,14 @@ static void gate_poll(u64 page) {
 #if STAGE2
         if(!why&&stage2(page))return;
 #endif
-        if(!why) {publish(page);s->polls=s->polls+1;return;}
+        if(!why) {
+            publish(page);
+#ifdef Z63_G15_POLL
+            if((R32(page+STATE_OFF+28)&(1u<<15))&&!(broken&(1u<<15)))z63_g15_poll(page);
+#endif
+            s->polls=s->polls+1;
+            return;
+        }
         flip(page,why,broken|b);
 #if Z63_BREAKCB_COUNT
         break_callbacks(page,broken|b);

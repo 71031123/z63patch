@@ -33,6 +33,9 @@
 #include <stdint.h>
 #define Z63_SETTINGS_SHARED_V3
 #include "../gate_api.h"
+#ifdef Z63_TARGET_C200
+#include "../sites/h265_copy.h"
+#endif
 #include "../../h265_quality.c"
 #include "../settings_record.c"
 #include "../../nv_quality.c"
@@ -42,10 +45,9 @@ typedef uint32_t u32;typedef uint64_t u64;
 #define H265_ROWS 61u
 #define H265_ROW_BYTES 36u
 #define H265_TABLE 0x42ac02fcull
+#ifndef Z63_TARGET_C200
 void *stock_memcpy(void *out,const void *input,u64 bytes);
-u32 stock_rate_leaf(u32 index);
 void *z63_g5_copy(void *out,const void *input,u64 bytes,u64 index);
-
 __asm__(
 ".text\n"
 ".p2align 2\n"
@@ -55,6 +57,12 @@ __asm__(
 "  mov x3,x8\n"
 "  b z63_g5_copy\n"
 ".size z63_g5_select,.-z63_g5_select\n"
+);
+#endif
+u32 stock_rate_leaf(u32 index);
+
+__asm__(
+".text\n"
 /* Threshold: the record is the BL 0x402FF284 (bl 0x402FFA48, the frameless
  * rate-class leaf: w0 in, w0 out, clobbers x8 and NZCV) two words before the old value site
  * 0x402FF294 (lsr w9,w8,#7, now stock). The adapter makes the stock call, then, when FULL and
@@ -140,6 +148,20 @@ __asm__(
 ".size z63_g5_threshold,.-z63_g5_threshold\n"
 );
 
+#ifdef Z63_TARGET_C200
+void z63h_h265_copy_g5(u64 p,u32 ph,void *out,const void *input,u64 bytes,u64 index) {
+    if(!ph||!p||bytes!=H265_ROW_BYTES||index>=H265_ROWS||input!=(const void *)(uintptr_t)(H265_TABLE+H265_ROW_BYTES*index))
+        return;
+    if(!z63g_act_enter(p,G5))return;
+    u64 e=z63g_effective(p);
+    if(e) {
+        struct z63_feature_settings v;
+        z63_settings_decode((u32)e,&v);
+        z63_h265_quality((u32)index,v.h265,out,(u32)bytes);
+    }
+    z63g_act_leave(p,G5);
+}
+#else
 void *z63_g5_copy(void *out,const void *input,u64 bytes,u64 index) {
     u64 p=z63g_page();
     u32 ph=p?z63g_phase(p,G5):0;
@@ -156,3 +178,4 @@ void *z63_g5_copy(void *out,const void *input,u64 bytes,u64 index) {
     z63g_act_leave(p,G5);
     return result;
 }
+#endif

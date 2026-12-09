@@ -22,15 +22,16 @@ G2 inserts its rows. No feature group reads, binds or replaces anything of row 0
 (tests/test_arm_time_s7_integration.py checks every declared group). While the marker shows, the
 microphone input value is hidden; it is drawn again by the stock refresh after STOCK. On screen:
 not yet seen in the camera emulator (the S5m/S6 runs used 0x31B5)."""
-from . import Group, Shared, MARKER
+from . import Group, Shared, MARKER, TARGET
 
 GROUP = Group(
     id=MARKER, name='marker', title='visible marker (trial)',
     source='native/arm_time/groups/marker.c',
     slot=(0x401B6000, 0x401B7000),
     shared=(Shared(site='video_refresh', hook='z63h_video_refresh_g1'),),
-    stock_calls={'stock_row_value': 0x4052C900, 'stock_text_store': 0x404066C8, 'stock_text_bind': 0x4040A1AC},
-    defines=('-DZ63_TRIAL_ITEM=0x31edu', '-DZ63_TRIAL_SLOT=285u'),
+    stock_calls={'stock_row_value': 0x4052C7A0 if TARGET == 'c200' else 0x4052C900,
+                 'stock_text_store': 0x404066C8, 'stock_text_bind': 0x4040A1AC},
+    defines=(f'-DZ63_TRIAL_ITEM={0x31eb if TARGET == "c200" else 0x31ed:#x}u', '-DZ63_TRIAL_SLOT=285u'),
     text_slots=(285,),
     replay_tests=('tests/test_arm_time_s7.py',),
     hook_stores=False,

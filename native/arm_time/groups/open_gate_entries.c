@@ -58,10 +58,17 @@
 #include "../save_api.h"
 
 #define ENT_PAGE_RECORD 0xa028cb270ull         /* object 280's page record */
+#ifdef Z63_TARGET_C200
+#define ENT_ROWS        0x43cb5c0cull          /* its stock rows (44 B, id at +0x18, C2.00) */
+#define ENT_COUNT       127u
+#define ENT_TABLE       0x42bd02ecull          /* the mode table (C2.00) */
+#define ENT_CHILD       0x4dbeu                /* a row's image child (C2.00: 0x4058FC08 mov w21,#0x4dbe) */
+#else
 #define ENT_ROWS        0x43cb628cull          /* its stock rows (44 B, id at +0x18) */
 #define ENT_COUNT       127u
 #define ENT_TABLE       0x42bd02dcull          /* the mode table: {id, type, rate, size, extra, icon} */
 #define ENT_CHILD       0x4dc0u                /* a row's image child (0x403BA900; found with 0x4052C900) */
+#endif
 #define ENT_NONE        0xffffffffull          /* 0x403FEFE0's "not found" (w4 = -1 at the site) */
 #define ENT_SAME        5u                     /* save results beyond Z63S_*: nothing to change */
 #define ENT_FOREIGN     6u                     /*   the stored record is not one we may re-encode */
@@ -77,31 +84,96 @@ void *stock_ent_find(u32 id,void *list);                  /* 0x403ADA94: the wid
 void stock_ent_clear(void *widget);                       /* 0x40405598 -> 0x4032ACC0 */
 
 #define ENT_ASSET __attribute__((section(".z63asset.401f1000"),used))
+#define ENT_ASSET_R __attribute__((section(".z63asset.401f1100"),used))
 ENT_ASSET static const char ent_l0[]="[FX 3:2] 6048x4032;  30p";
 ENT_ASSET static const char ent_l1[]="[FX 3:2] 6048x4032;  25p";
 ENT_ASSET static const char ent_l2[]="[FX 3:2] 6048x4032;  24p";
 ENT_ASSET static const char ent_l3[]="[FX 3:2] 4032x2688;  30p";
 ENT_ASSET static const char ent_l4[]="[FX 3:2] 4032x2688;  25p";
 ENT_ASSET static const char ent_l5[]="[FX 3:2] 4032x2688;  24p";
+ENT_ASSET_R static const char ent_l6[]="[FX 3:2] 6048x4032;  60p";
+ENT_ASSET_R static const char ent_l7[]="[FX 3:2] 6048x4032;  50p";
+ENT_ASSET_R static const char ent_l8[]="[FX 3:2] 4032x2688;  60p";
+ENT_ASSET_R static const char ent_l9[]="[FX 3:2] 4032x2688;  50p";
+#ifdef Z63_TARGET_C200
+ENT_ASSET static const char ent_h0[]="[FX 3:2] 3840x2560;  30p";
+ENT_ASSET static const char ent_h1[]="[FX 3:2] 3840x2560;  25p";
+ENT_ASSET static const char ent_h2[]="[FX 3:2] 3840x2560;  24p";
+ENT_ASSET_R static const char ent_h3[]="[FX 3:2] 3840x2560;  60p";
+ENT_ASSET_R static const char ent_h4[]="[FX 3:2] 3840x2560;  50p";
+#endif
 
-/* [FX 3:2] row (the hidden twin) 0..5, else 6. */
+/* Ten [FX 3:2] N-RAW rows (0..5 = 30/25/24p, 6..9 = 60/50p), else 10. */
+#define ENT_NR 10u
+#ifdef Z63_TARGET_C200
 static inline u32 ent_fx(u32 id) {
-    return id==0x3192u?0u:id==0x3193u?1u:id==0x3194u?2u:id==0x3199u?3u:id==0x319au?4u:id==0x319bu?5u:6u;
+    return id==0x3190u?0u:id==0x3191u?1u:id==0x3192u?2u:id==0x3197u?3u:id==0x3198u?4u:id==0x3199u?5u:
+           id==0x318eu?6u:id==0x318fu?7u:id==0x3195u?8u:id==0x3196u?9u:ENT_NR;
 }
-/* Visible ordinary row of the same record 0..5, else 6. */
 static inline u32 ent_twin(u32 id) {
-    return id==0x3203u?0u:id==0x3204u?1u:id==0x3205u?2u:id==0x3208u?3u:id==0x3209u?4u:id==0x320au?5u:6u;
+    return id==0x3201u?0u:id==0x3202u?1u:id==0x3203u?2u:id==0x3206u?3u:id==0x3207u?4u:id==0x3208u?5u:
+           id==0x31ffu?6u:id==0x3200u?7u:id==0x3204u?8u:id==0x3205u?9u:ENT_NR;
 }
-static inline u32 ent_fx_id(u32 k) {return k<3u?0x3192u+k:0x3196u+k;}
+static inline u32 ent_fx_id(u32 k) {
+    return k<3u?0x3190u+k:k<6u?0x3194u+k:k<8u?0x3188u+k:0x318du+k;
+}
+/* H.265 4K 3:2 hidden rows:
+ *   k=0..2 (30/25/24p): ft=2 0x3107..0x3109 (twins 0x310e..0x3110, idx 24..26),
+ *                       ft=3 0x3118..0x311a (twins 0x311f..0x3121, idx 48..50).
+ *   k=3..4 (60/50p):    repurposed unused hidden rows 0x319f / 0x31a0 (idx 102/103),
+ *                       twins ft=2 0x310c/0x310d (idx 22/23), ft=3 0x311d/0x311e (idx 46/47). */
+#define ENT_H265_NR 5u
+static inline u32 ent_h265_fx(u32 id,u32 ft) {
+    u32 base=ft==2u?0x3107u:ft==3u?0x3118u:0u;
+    if(!base)return ENT_H265_NR;
+    if(id>=base&&id<base+3u)return id-base;
+    return id==0x319fu?3u:id==0x31a0u?4u:ENT_H265_NR;
+}
+static inline u32 ent_h265_twin(u32 id,u32 ft) {
+    u32 base=ft==2u?0x310eu:ft==3u?0x311fu:0u;
+    if(!base)return ENT_H265_NR;
+    if(id>=base&&id<base+3u)return id-base;
+    u32 r60=ft==2u?0x310cu:0x311du;
+    return id==r60?3u:id==r60+1u?4u:ENT_H265_NR;
+}
+static inline u32 ent_h265_fx_id(u32 ft,u32 k) {
+    return k<3u?(ft==2u?0x3107u:0x3118u)+k:(k==3u?0x319fu:0x31a0u);
+}
+static inline u32 ent_h265_twin_idx(u32 ft,u32 k) {
+    return k<3u?(ft==2u?24u:48u)+k:(ft==2u?22u:46u)+(k-3u);
+}
+static inline u32 ent_h265_rate(u32 k) {return k<3u?6u+k:4u+(k-3u);}
+static inline u32 ent_h265_twin_icon(u32 k) {
+    return k==0u?0x10f3u:k==1u?0x10f1u:k==2u?0x10efu:k==3u?0x1264u:0x1263u;
+}
+#else
+static inline u32 ent_fx(u32 id) {
+    return id==0x3192u?0u:id==0x3193u?1u:id==0x3194u?2u:id==0x3199u?3u:id==0x319au?4u:id==0x319bu?5u:
+           id==0x3190u?6u:id==0x3191u?7u:id==0x3197u?8u:id==0x3198u?9u:ENT_NR;
+}
+/* Visible ordinary row of the same record 0..9, else 10. */
+static inline u32 ent_twin(u32 id) {
+    return id==0x3203u?0u:id==0x3204u?1u:id==0x3205u?2u:id==0x3208u?3u:id==0x3209u?4u:id==0x320au?5u:
+           id==0x3201u?6u:id==0x3202u?7u:id==0x3206u?8u:id==0x3207u?9u:ENT_NR;
+}
+static inline u32 ent_fx_id(u32 k) {
+    return k<3u?0x3192u+k:k<6u?0x3196u+k:k<8u?0x318au+k:0x318fu+k;
+}
+#endif
 
 static inline u32 ent_page_ok(u64 ctx) {
     return ctx&&z63g_ld64(ctx+0x50u)==ENT_PAGE_RECORD&&z63g_ld64(ENT_PAGE_RECORD+0x10u)==ENT_ROWS&&
            *(volatile const u16 *)(uintptr_t)(ENT_PAGE_RECORD+0x20u)==ENT_COUNT;
 }
-/* G10 and G2 LIVE, object 280 on the stock page, file type N-RAW. */
+/* G10 and G2 LIVE, object 280 on the stock page, file type N-RAW (or H.265 8/10-bit on C2.00). */
 static inline __attribute__((always_inline)) u32 ent_shown(u64 p,u64 ctx) {
-    return p&&z63g_phase(p,G10)==Z63_LIVE&&z63g_phase(p,Z63S_G2)==Z63_LIVE&&ent_page_ok(ctx)&&
-           z63g_ld32(Z63_SLOT_FILE_TYPE)==6u;
+    if(!(p&&z63g_phase(p,G10)==Z63_LIVE&&z63g_phase(p,Z63S_G2)==Z63_LIVE&&ent_page_ok(ctx)))return 0u;
+    u32 ft=z63g_ld32(Z63_SLOT_FILE_TYPE);
+#ifdef Z63_TARGET_C200
+    return (ft==6u||ft==3u||ft==2u)?ft:0u;
+#else
+    return ft==6u?6u:0u;
+#endif
 }
 /* Open gate in the STORED word (what the user chose last; the menus show the stored word, G2 rule):
  * bit 20 bound to the CURRENT size and rate (z63_settings_decode); 0 after any size or rate change. */
@@ -151,9 +223,15 @@ __attribute__((noinline)) static u32 ent_stored_on(u64 p) {return og_chosen(p,z6
  * 0x182F/0x1830 .. 0x183D/0x183E there, not their row+0x14. Each hidden row's entry sits five
  * entries (0x3C B) before its twin's: rows 0x3192-4 entries 2-4, twins 7-9; 0x3199-B 14-16,
  * twins 19-21. The quality is read from its setting slot (setting_slots.h), as stock's getter. */
+#ifdef Z63_TARGET_C200
+#define ENT_ICONS       0x42bd10a4ull
+#else
 #define ENT_ICONS       0x42bd1094ull
+#endif
 #define ENT_ICONS_TWIN  0x3cu
-static inline u64 ent_icon_entry(u32 k) {return ENT_ICONS+12u*(k<3u?2u+k:11u+k);}
+static inline u64 ent_icon_entry(u32 k) {
+    return ENT_ICONS+12u*(k<3u?2u+k:k<6u?11u+k:k<8u?k-6u:4u+k);
+}
 static inline u32 ent_icon_off(void) {return z63g_ld32(Z63_SLOT_KEY_0F55)==1u?4u:8u;}
 static inline u32 ent_twin_icon(u32 k) {return z63g_ld32(ent_icon_entry(k)+ENT_ICONS_TWIN+ent_icon_off());}
 /* The row widget of `id`, if it is one (row class). */
@@ -163,23 +241,46 @@ static inline __attribute__((always_inline)) u64 ent_row(u64 ctx,u32 id) {
     return r;
 }
 #define ENT_STORE(n,label) do{stock_ent_text_store(label,n,4u);__asm__ volatile("// ent slot " #n);}while(0)
+static inline u32 ent_slot_num(u32 k) {return k<6u?286u+k:240u+k;}
 __attribute__((noinline)) static u32 ent_slot(u64 ctx,u32 id,u32 k) {
     void *c=stock_ent_row_child((void *)(uintptr_t)ctx,id,ENT_CHILD);
     if(!c)return 0u;
     u64 r=ent_row(ctx,id);
     if(!r)return 0u;
-    u32 slot=286u+k,t=z63g_ld32(r+0xcu),v=z63g_ld32(r+8u);
+    u32 slot=ent_slot_num(k),t=z63g_ld32(r+0xcu),v=z63g_ld32(r+8u);
     if(!(t==2u&&v==ENT_STOCK_LABEL)&&!(t==3u&&v==slot))return 0u;
     if(k==0u)ENT_STORE(286u,ent_l0);
     else if(k==1u)ENT_STORE(287u,ent_l1);
     else if(k==2u)ENT_STORE(288u,ent_l2);
     else if(k==3u)ENT_STORE(289u,ent_l3);
     else if(k==4u)ENT_STORE(290u,ent_l4);
-    else ENT_STORE(291u,ent_l5);
+    else if(k==5u)ENT_STORE(291u,ent_l5);
+    else if(k==6u)ENT_STORE(246u,ent_l6);
+    else if(k==7u)ENT_STORE(247u,ent_l7);
+    else if(k==8u)ENT_STORE(248u,ent_l8);
+    else ENT_STORE(249u,ent_l9);
     if(!(stock_ent_set_value(c,1u,ent_twin_icon(k))&1u))return 0u;
     if(t==2u)stock_ent_clear((void *)(uintptr_t)r);
     return stock_ent_set_value((void *)(uintptr_t)r,3u,slot)&1u;
 }
+#ifdef Z63_TARGET_C200
+__attribute__((noinline)) static u32 ent_slot_h265(u64 ctx,u32 id,u32 k) {
+    void *c=stock_ent_row_child((void *)(uintptr_t)ctx,id,ENT_CHILD);
+    if(!c)return 0u;
+    u64 r=ent_row(ctx,id);
+    if(!r)return 0u;
+    u32 slot=k<3u?286u+k:246u+(k-3u),t=z63g_ld32(r+0xcu),v=z63g_ld32(r+8u);
+    if(!(t==2u&&v==ENT_STOCK_LABEL)&&!(t==3u&&v==slot))return 0u;
+    if(k==0u)ENT_STORE(286u,ent_h0);
+    else if(k==1u)ENT_STORE(287u,ent_h1);
+    else if(k==2u)ENT_STORE(288u,ent_h2);
+    else if(k==3u)ENT_STORE(246u,ent_h3);
+    else ENT_STORE(247u,ent_h4);
+    if(!(stock_ent_set_value(c,1u,ent_h265_twin_icon(k))&1u))return 0u;
+    if(t==2u)stock_ent_clear((void *)(uintptr_t)r);
+    return stock_ent_set_value((void *)(uintptr_t)r,3u,slot)&1u;
+}
+#endif
 __attribute__((noinline)) static u32 ent_mark(u64 p,u64 ctx,u32 id,u32 k) {
     void *c=stock_ent_row_child((void *)(uintptr_t)ctx,id,ENT_CHILD);
     if(!c)return 0u;
@@ -187,28 +288,39 @@ __attribute__((noinline)) static u32 ent_mark(u64 p,u64 ctx,u32 id,u32 k) {
     if(!r)return 0u;
     u32 v=z63g_ld32(r+8u);
     if(z63g_ld32(r+0xcu)!=2u||(v!=ENT_STOCK_LABEL&&v!=ENT_FX_LABEL))return 0u;
-    u32 icon=z63g_phase(p,G3_GROUP)==Z63_LIVE?ENT_MARK_ICON+k:ent_twin_icon(k);
+    u32 icon=k<6u&&z63g_phase(p,G3_GROUP)==Z63_LIVE?ENT_MARK_ICON+k:ent_twin_icon(k);
     if(!(stock_ent_set_value(c,1u,icon)&1u))return 0u;
     return stock_ent_set_value((void *)(uintptr_t)r,2u,ENT_FX_LABEL)&1u;
 }
 
-/* The six forced-hide calls: an [FX 3:2] row is shown (state 0) once its widgets are set; otherwise
+/* The forced-hide calls: an [FX 3:2] row is shown (state 0) once its widgets are set; otherwise
  * it stays hidden (stock), so it is never visible with the other body's icon or "Disable". */
 static inline __attribute__((always_inline)) u32 ent_hidden_row(u64 p,u64 ctx,u64 index,u64 state,u32 *id) {
-    if((u32)state!=1u||!ent_shown(p,ctx)||(u32)index>=ENT_COUNT)return 6u;
+    if((u32)state!=1u||ent_shown(p,ctx)!=6u||(u32)index>=ENT_COUNT)return ENT_NR;
     *id=z63g_ld32(ENT_ROWS+44u*(u32)index+0x18u);
     return ent_fx(*id);
 }
 u64 g10_ent_show(OG_ARGS) {
     u64 p=z63g_page();
+#ifdef Z63_TARGET_C200
+    u32 ft=(u32)a2==1u&&(u32)a1<ENT_COUNT?ent_shown(p,a0):0u;
+    if(ft==6u) {
+        u32 id=z63g_ld32(ENT_ROWS+44u*(u32)a1+0x18u),k=ent_fx(id);
+        if(k<ENT_NR&&ent_slot(a0,id,k))a2=0;
+    } else if(ft==2u||ft==3u) {
+        u32 id=z63g_ld32(ENT_ROWS+44u*(u32)a1+0x18u),k=ent_h265_fx(id,ft);
+        if(k<ENT_H265_NR&&ent_slot_h265(a0,id,k))a2=0;
+    }
+#else
     u32 id=0,k=ent_hidden_row(p,a0,a1,a2,&id);
-    if(k<6u&&ent_slot(a0,id,k))a2=0;
+    if(k<ENT_NR&&ent_slot(a0,id,k))a2=0;
+#endif
     return stock_ent_row_state(OG_PASS);
 }
 u64 g10_ent_show_mark(OG_ARGS) {
     u64 p=z63g_page();
     u32 id=0,k=ent_hidden_row(p,a0,a1,a2,&id);
-    if(k<6u&&ent_mark(p,a0,id,k))a2=0;
+    if(k<ENT_NR&&ent_mark(p,a0,id,k))a2=0;
     return stock_ent_row_state(OG_PASS);
 }
 /* The icon refresh's bind . 0x4058FD24 binds the stock icon of each N-RAW row's child
@@ -220,19 +332,27 @@ u64 g10_ent_show_mark(OG_ARGS) {
  * written by 0x403C2F78) and w1 equal to that entry's stock icon for one quality: w1 becomes the
  * twin entry's icon for the same quality ('mark': 0x7019 + k while G3 is LIVE). Anything else,
  * PASS included, binds exactly what stock passed; a hidden row is never touched. No store. */
-#define ENT_ROW_HIDDEN  0xa03415a48ull
+#ifdef Z63_TARGET_C200
+#define ENT_ROW_HIDDEN      0xa03411a48ull
+#define ENT_ROW_HIDDEN_BASE 0x2988u            /* C2.00 0x403C2FAC: mov w8, #-0x2988 */
+#else
+#define ENT_ROW_HIDDEN      0xa03415a48ull
+#define ENT_ROW_HIDDEN_BASE 0x298au
+#endif
 u64 stock_ent_text_bind(u64 widget,u64 icon);              /* 0x4040A1AC (reads x0, w1 only) */
 static inline u32 ent_icon_k(u64 e) {
     return e==ent_icon_entry(0)?0u:e==ent_icon_entry(1)?1u:e==ent_icon_entry(2)?2u:
-           e==ent_icon_entry(3)?3u:e==ent_icon_entry(4)?4u:e==ent_icon_entry(5)?5u:6u;
+           e==ent_icon_entry(3)?3u:e==ent_icon_entry(4)?4u:e==ent_icon_entry(5)?5u:
+           e==ent_icon_entry(6)?6u:e==ent_icon_entry(7)?7u:e==ent_icon_entry(8)?8u:
+           e==ent_icon_entry(9)?9u:ENT_NR;
 }
 __attribute__((used,noinline)) u64 g10_ent_icons_c(u64 child,u64 icon,u64 entry,u64 ctx,u64 mark) {
     u64 p=z63g_page();
     u32 k=ent_icon_k(entry);
-    if(k<6u&&child&&p&&z63g_phase(p,G10)&&ent_page_ok(ctx)&&z63g_ld32(Z63_SLOT_FILE_TYPE)==6u&&
-       *(volatile const u8 *)(uintptr_t)(ENT_ROW_HIDDEN+ent_fx_id(k)-0x298au)==0u) {
+    if(k<ENT_NR&&child&&p&&z63g_phase(p,G10)&&ent_page_ok(ctx)&&z63g_ld32(Z63_SLOT_FILE_TYPE)==6u&&
+       *(volatile const u8 *)(uintptr_t)(ENT_ROW_HIDDEN+ent_fx_id(k)-ENT_ROW_HIDDEN_BASE)==0u) {
         u32 q=(u32)icon==z63g_ld32(entry+4u)?4u:(u32)icon==z63g_ld32(entry+8u)?8u:0u;
-        if(q)icon=mark&&z63g_phase(p,G3_GROUP)==Z63_LIVE?ENT_MARK_ICON+k:z63g_ld32(entry+ENT_ICONS_TWIN+q);
+        if(q)icon=mark&&k<6u&&z63g_phase(p,G3_GROUP)==Z63_LIVE?ENT_MARK_ICON+k:z63g_ld32(entry+ENT_ICONS_TWIN+q);
     }
     return stock_ent_text_bind(child,icon);
 }
@@ -262,9 +382,18 @@ OG_LOAD_P
 
 /* Cursor and mark: the current row is the [FX 3:2] row when the stored word has bit 20. */
 static inline __attribute__((always_inline)) u64 ent_current(u64 p,u64 ctx,u64 id) {
-    if(ent_shown(p,ctx)&&ent_stored_on(p)) {
-        u32 k=ent_twin((u32)id);
-        if(k<6u)return ent_fx_id(k);
+    u32 ft=ent_shown(p,ctx);
+    if(ft&&ent_stored_on(p)) {
+        if(ft==6u) {
+            u32 k=ent_twin((u32)id);
+            if(k<ENT_NR)return ent_fx_id(k);
+        }
+#ifdef Z63_TARGET_C200
+        else if(ft==2u||ft==3u) {
+            u32 k=ent_h265_twin((u32)id,ft);
+            if(k<ENT_H265_NR)return ent_h265_fx_id(ft,k);
+        }
+#endif
     }
     return id;
 }
@@ -309,8 +438,25 @@ u64 g10_ent_lookup(OG_ARGS) {
     u64 r=stock_ent_lookup(OG_PASS);
     if(!p||z63g_phase(p,G10)!=Z63_LIVE)return r;
     if(a0!=ENT_TABLE||(u32)a1!=ENT_COUNT||(u32)a2!=24u||(u32)r>=ENT_COUNT)return r;
-    if(z63g_ld32(ENT_TABLE+24u*(u32)r+4u)!=6u)return r;          /* N-RAW records only */
-    u32 fx=ent_fx((u32)a3)<6u;
+    u32 rec_ft=z63g_ld32(ENT_TABLE+24u*(u32)r+4u);
+#ifdef Z63_TARGET_C200
+    u32 cur_ft=z63g_ld32(Z63_SLOT_FILE_TYPE);
+    u32 h265_repurp=(cur_ft==2u||cur_ft==3u)&&((u32)a3==0x319fu||(u32)a3==0x31a0u);
+    if(rec_ft==2u||rec_ft==3u||h265_repurp) {
+        u32 eff_ft=h265_repurp?cur_ft:rec_ft;
+        u32 hk=ent_h265_fx((u32)a3,eff_ft),fx=hk<ENT_H265_NR;
+        if(cur_ft!=eff_ft||z63g_phase(p,Z63S_G2)!=Z63_LIVE)return fx?ENT_NONE:r;
+        u32 sz=fx?2u:z63g_ld32(ENT_TABLE+24u*(u32)r+12u);
+        u32 rt=fx?ent_h265_rate(hk):z63g_ld32(ENT_TABLE+24u*(u32)r+8u);
+        u32 s=ent_save(p,fx,sz,rt);
+        og_put8(p,OG_ENT_BASE,s);
+        if(fx&&(s==Z63S_SAVED||s==ENT_SAME)){og_pick_marks(p);return ent_h265_twin_idx(eff_ft,hk);}
+        if(s==Z63S_SAVED||s==ENT_SAME)return r;
+        return fx?ENT_NONE:r;
+    }
+#endif
+    if(rec_ft!=6u)return r;          /* N-RAW records only */
+    u32 fx=ent_fx((u32)a3)<ENT_NR;
     if(z63g_ld32(Z63_SLOT_FILE_TYPE)!=6u||z63g_phase(p,Z63S_G2)!=Z63_LIVE)return fx?ENT_NONE:r;
     /* The record's native size (+12) and rate (+8): what stock writes for this row next. */
     u32 s=ent_save(p,fx,z63g_ld32(ENT_TABLE+24u*(u32)r+12u),z63g_ld32(ENT_TABLE+24u*(u32)r+8u));

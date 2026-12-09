@@ -57,9 +57,17 @@ typedef uint8_t u8;typedef uint16_t u16;typedef uint32_t u32;typedef uint64_t u6
 #ifndef Z63_G8_LABEL_WIDGET
 #define Z63_G8_LABEL_WIDGET 0x4dc0u          /* NE: the tone row's label widget id (see the module) */
 #endif
+#ifdef Z63_TARGET_C200
+#define NLG_ROW1 0xa029e5b78ull                /* stock NLG row 1 (N-Log), 229 u16 (C2.00) */
+#else
 #define NLG_ROW1 0xa029ea808ull                /* stock NLG row 1 (N-Log), 229 u16 */
+#endif
 #define NLG_BYTES 0x1cau
+#ifdef Z63_TARGET_C200
+#define CC_STOCK 0x441b9f71ull                 /* "com.nikon.bt2020.n-log", 22 bytes (C2.00) */
+#else
 #define CC_STOCK 0x441ba681ull                 /* "com.nikon.bt2020.n-log", 22 bytes */
+#endif
 #define CC_STOCK_BYTES 22u
 #define CC_SLOG3_BYTES 20u
 
@@ -94,15 +102,22 @@ void stock_text_bind(void *widget,u32 slot);
  * byte 2, so the decoder's legacy test changes nothing here. */
 static inline u32 g8_log_field(u32 word) {
     u32 payload=(word>>8)&0xffffu,mark=payload&0xe000u,crc=0;
-    if(!payload||(mark!=0xa000u&&mark!=0xc000u))return 0;
+    if(!payload||!Z63_MARK_OK(mark))return 0;
 #pragma clang loop unroll(full)
     for(u32 i=0;i<2;i++) {
         crc^=(payload>>(i*8))&255u;
 #pragma clang loop unroll(full)
         for(u32 b=0;b<8;b++)crc=((crc<<1)^((crc&128u)?7u:0u))&255u;
     }
+#ifdef Z63_PRRAW
+    if(!z63_og_term_ok(payload,crc^(word>>24)))return 0;
+    u32 h=(payload>>2)&7u,l=(payload>>8)&3u,log;
+    if(h<5u)log=l<3u?l:0u;
+    else {u32 k=(h-5u)*4u+l;if(k>9u)return 0;log=1u+k/5u;}
+#else
     if(!z63_og_term_ok(payload,crc^(word>>24))||((payload>>2)&7u)>=5u)return 0;   /* Check terms */
     u32 log=(payload>>8)&3u;
+#endif
     return log==1||log==2?log:0;
 }
 /* The type for a caller holding ACT[G8]: 0, 1 or 2. */
@@ -160,7 +175,11 @@ u64 z63_g8_m2_base(u64 base,u32 w10) {
  * from w8 = 3 x tone) and copies x22, x19, x20, x22 with four memcpy BLs; w8 == 3 gives rows 0, 1,
  * 2 and is the only w8 that does (every other w8 >= 6 gives rows >= 3). At the first copy BL
  * 0x411272D0: rows 0..2 of the stock base -> the custom table (the old site's x10), else 0. */
+#ifdef Z63_TARGET_C200
+#define RGB_BASE 0xa029e473cull
+#else
 #define RGB_BASE 0xa029e93ccull
+#endif
 #define RGB_ROW 0x1cau
 u64 z63_g8_rgb_rows(u64 r0,u64 r1,u64 r2,u64 src);
 u64 z63_g8_rgb_rows(u64 r0,u64 r1,u64 r2,u64 src) {

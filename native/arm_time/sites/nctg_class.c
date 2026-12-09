@@ -18,7 +18,11 @@
  * exactly once with the caller's argument registers x0-x7, the hooks in the site's order.
  * Hook signatures: sites/nctg_class.h. */
 #include "nctg_class.h"
+#ifdef Z63_TARGET_C200
+__asm__("Z63_STOCK stock_nctg_class,0x6e7c,0x4070\n");
+#else
 __asm__("Z63_STOCK stock_nctg_class,0x7038,0x4070\n");
+#endif
 u64 stock_nctg_class(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7);
 #define Z63_X_DECLARE_CLS(g,hook) u32 hook(u64 page,u32 phase,void *request,void *out,u32 result);
 Z63_SITE_NCTG_CLASS_CLS(Z63_X_DECLARE_CLS)

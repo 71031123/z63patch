@@ -22,8 +22,11 @@ Nothing here touches an image; the classes only describe what a group installs.
 """
 from dataclasses import dataclass, field
 import importlib
+import os
 import pkgutil
 import struct
+
+TARGET = os.environ.get('Z63_TARGET', 'c201')
 
 # Address plan. The gate core links at CORE_LO and
 # must end below CORE_END; groups link in fixed slots inside POOL.
@@ -35,64 +38,134 @@ CORE_LO, CORE_END = 0x401A0000, 0x401A5000
 CARD = (0x401A5000, 0x401A6000)
 CARD_SECTION = '.text.z63card'
 POOL = (0x401A6000, 0x401F6000)       # assets 0x401A6000, feature code 0x401B6000, open-gate tables 0x401F0000
-TEST_SLOT = (0x401EE000, 0x401F0000)  # test-only groups; never in a recipe
+TEST_SLOT = (0x401EF000, 0x401F0000)  # test-only groups (id 15); never in a recipe
 TABLE, TABLE_END = 0x401F6000, 0x401FFC00
 MAX_RECORDS = 800
 # Fixed state-page map whatever the composition.
 FEATURE_STATE = (0x840, 0x9B0)        # 368 bytes, allocated per group at fixed offsets
 GROUP_BITS = 16                       # gate word bits 16-31: broken groups; arm-file mask bits 0-15
 INFRASTRUCTURE, MARKER = 0, 1
-# Migration-plan numbering: ids 2-10.
+# Migration-plan numbering: ids 2-14.
 PLAN_IDS = {2: 'shared settings and menu', 3: 'indicators', 4: 'ProRes', 5: 'H.265', 6: 'N-RAW',
             7: 'desqueeze', 8: 'log recording', 9: 'view assist and playback', 10: 'open gate',
-            11: 'RAW pre-capture'}
+            11: 'RAW pre-capture', 12: 'N-Log High ISO NR', 13: 'black level flicker fix',
+            14: 'full Chinese vector font', 15: 'native diagnostic probe'}
 # Reserved per group, so that groups written in parallel never collide (core-owned; a
 # group author never edits these tables). A group's slot lies inside its reserved range and its
-# feature state inside its reserved bytes. Ids 12-15 are for test-only groups (TEST_SLOT, any
+# feature state inside its reserved bytes. Id 15 is for test-only groups (TEST_SLOT, any
 # free state bytes). Id 11 (RAW pre-capture) takes its code slot from the top of the open-gate
 # reservation (G10's code ends near 0x401E6790) and its state from the top of the core reserve.
 # Changing a reservation is a core change, never part of a group.
+# C2.00 Trap #6: G4 gets 0x401BF000..0x401C1200 (+528 B headroom over upstream 8176 B) and
+# G13 gets 0x401C1200..0x401C2000 (3584 B, >1 KB headroom for G13's ~2520 B code).
 PLAN_SLOTS = {MARKER: (0x401B6000, 0x401B7000), 2: (0x401B7000, 0x401BC000), 3: (0x401BC000, 0x401BF000),
-              4: (0x401BF000, 0x401C5000), 5: (0x401C5000, 0x401C7000), 6: (0x401C7000, 0x401CB000),
+              4: (0x401BF000, 0x401C1200), 5: (0x401C5000, 0x401C7000), 6: (0x401C7000, 0x401CB000),
               7: (0x401CB000, 0x401D0000), 8: (0x401D0000, 0x401D8000), 9: (0x401D8000, 0x401DC000),
-              10: (0x401DC000, 0x401EC000), 11: (0x401EC000, 0x401EE000)}
+              10: (0x401DC000, 0x401EC000), 11: (0x401EC000, 0x401EE000),
+              12: (0x401C2000, 0x401C4000),
+              13: (0x401C1200, 0x401C2000),
+              14: (0x401EE000, 0x401EF000),
+              15: (0x401EF000, 0x401F1000)}
 # Feature-state registry: fixed offsets inside the 368 bytes at +0x840.
 # G2 holds its save block (save_api.h, Z63_STATE_G2 + 0x30..0x44) and its menu state; the
 # video-menu rows stay inside 0x000..0x840 (48 rows). G3 and G5 hold none; G6 and G8 hold
 # only their anchor value word (the top 16 bytes of the former reserve); G11 holds its frame
-# table in the top 128 bytes of the former reserve; 0x910..0x920 is the core reserve (test-only
-# groups use it). A group reads another group's state only through z63g_peer_state().
+# table in the top 128 bytes of the former reserve; G14 holds its 8-byte atomic font-load state;
+# G15 holds its 8-byte diagnostic probe & trace state. A group reads another group's state
+# only through z63g_peer_state().
 PLAN_STATE = {2: (0x840, 112), 4: (0x8B0, 8), 6: (0x9A0, 8), 7: (0x8B8, 16), 8: (0x9A8, 8), 9: (0x8C8, 8), 10: (0x8D0, 64),
-              11: (0x920, 128)}
-STATE_RESERVE = (0x910, 0x920)
+              11: (0x920, 128), 14: (0x910, 8), 15: (0x918, 8)}
+STATE_RESERVE = (0x918, 0x920)
 # Asset ranges (read-only data placed outside the code slot, sections ".z63asset.<lo hex>"): the
 # old-layout addresses, so the existing asset builders port directly.
 # G8's range holds its log tables (0x401B4000) and, from 0x401B5500, the four Log live-view PNGs that
 # G3's extension table rows 0x7015..0x7018 point at (GATE_LOG_ICONS). G9's is
 # the last 4 KiB of its reserved code slot (its curve tables decode as branches in a code slot).
-PLAN_ASSETS = {2: ((0x401A6000, 0x401AA000), (0x401B0000, 0x401B4000)), 3: ((0x401AC000, 0x401B0000),),
+PLAN_ASSETS = {2: ((0x401A6000, 0x401AB000),), 3: ((0x401AC000, 0x401B0000),),
                8: ((0x401B4000, 0x401B6000),), 9: ((0x401DB000, 0x401DC000),),
-               10: ((0x401F0000, 0x401F6000),)}   # 0x401AA000..0x401AC000 reserve
+               10: ((0x401F1000, 0x401F6000),),
+               12: ((0x401C4000, 0x401C5000), (0x401AB000, 0x401AC000), (0x401B0000, 0x401B4000)),
+               15: ((0x401D3000, 0x401D5000),)}
 GATE_LOG_ICONS = 0x401B5500                         # G8 derived asset: S-Log3 and Log3G10 fill/outline PNGs
 # Text-slot registry (the stock TEXT_STORE pool has 300 slots, 0..299). A scan of the resolved
 # slot constants of the 451 resolved TEXT_STORE 0x404066C8 callers found 189 as the highest and
 # none at 240 or above (585 callers unresolved, so stock use above 239 is not established).
-# Ranges inclusive. G2 draws the quality, desqueeze, log and reset rows for G4, G5, G7 and G8.
-TEXT_SLOTS = {MARKER: (285, 285), 2: (252, 284), 10: (286, 291), 8: (292, 295)}   # 240..251, 296..299 reserve
+# Ranges inclusive, one or more per group. G2 draws the quality, desqueeze, log and reset rows for
+# G4, G5, G7 and G8. G10 has the six 30/25/24p [FX 3:2] labels at 286..291 and the four 60p / 50p
+# labels at 246..249.
+TEXT_SLOTS = {MARKER: ((285, 285),), 2: ((240, 245), (252, 284)), 10: ((246, 249), (286, 291)), 8: ((292, 295),)}
+# Record-format compile-time switches: every settings-record reader in a composition must share the
+# same set of switches so all groups decode the same words identically.
+PRRAW_DEFINE = '-DZ63_PRRAW'
+BL_OPTIN_DEFINE = '-DZ63_BL_OPTIN'
+RECORD_FORMAT_DEFINES = (PRRAW_DEFINE, BL_OPTIN_DEFINE)
+RECORD_READERS = frozenset({2, 3, 4, 5, 6, 7, 8, 9, 10})
+
+
+def record_format(g):
+    """The record-format switches group `g` is built with, in RECORD_FORMAT_DEFINES order."""
+    return tuple(d for d in RECORD_FORMAT_DEFINES if d in g.defines)
+
+
+def reads_record(g):
+    return g.id in RECORD_READERS or bool(record_format(g))
+
+
+def check_record_format(groups):
+    """Refuse a composition whose settings-record readers are built with different record-format
+    switches. Returns the composition's switches (empty for a composition without a reader)."""
+    forms = {}
+    for g in groups:
+        if reads_record(g):
+            forms.setdefault(record_format(g), []).append(g.name)
+    _need(len(forms) <= 1, 'record format differs between the readers of one composition: ' +
+          '; '.join(f'{" ".join(k) or "no switch"}: {", ".join(sorted(v))}' for k, v in sorted(forms.items())))
+    return next(iter(forms), ())
+
+
+ALL2_STAGE = 's7-all2'
+ALL2_DEFINES = (PRRAW_DEFINE, BL_OPTIN_DEFINE)
+
+
+def all2_variant(group, **changes):
+    """`group` (a group or one of its variants) as built for ALL2_STAGE: same id, slot and source,
+    name `<group name>_all2` (`changes` may name it otherwise), ALL2_DEFINES added to its defines."""
+    import dataclasses
+    fields = dict(name=f'{group.name}_all2', title=f'{group.title} (release 0.2 record format)',
+                  defines=tuple(group.defines) + tuple(d for d in ALL2_DEFINES if d not in group.defines))
+    fields.update(changes)
+    return dataclasses.replace(group, **fields)
+
+
 # Ranks inside the video-menu set (set id 1). Rank 1 is P (core), 4 the video_refresh site; the
 # others belong to G2 (events 2, count 3, entry 5, sub-page 6). 7 and above: core.
 VIDEO_MENU_RANKS = {1: 0, 2: 2, 3: 2, 4: 'site video_refresh', 5: 2, 6: 2}
 VIDEO_MENU_ROWS_MAX = 48              # 45 stock rows plus 3, all inside page 0x000..0x840
-# Approved clone ranges (the two log producers only), with
+# Approved clone ranges (the two log producers + G12 TDNR interpolator), with
 # the SHA-256 of the stock bytes. Any other range is refused.
-CLONE_APPROVED = {(0x4111CD60, 0x4111D480): 'e1cda0f085445bd4d1a66b8f0ea6afe1ebe459103d7d6f0599a846e5e7a56142',
-                  (0x4111D618, 0x4111DF4C): '380ad0ac564ad841d4aa1e7a7c0f88a328734a978d10669491023433180ced51'}
+CLONE_APPROVED = ({(0x4111C788, 0x4111CEA8): 'abbe597d37a053a99f85fa2d64bd5f324b5ff5b8a4c0ae2e9502aec2dcd6a16a',
+                   (0x4111D040, 0x4111D974): 'b9af665932746ba6b9d58ba464e54c70a333ae55bb91307e64860bd232e98b4a',
+                   (0x41134C74, 0x411353F4): 'c635d2f7af1bddb2b11527e9c8ec69a7f0089d3c3bffe68e2eb754ccf500a610'}
+                  if TARGET == 'c200' else
+                  {(0x4111CD60, 0x4111D480): 'e1cda0f085445bd4d1a66b8f0ea6afe1ebe459103d7d6f0599a846e5e7a56142',
+                   (0x4111D618, 0x4111DF4C): '380ad0ac564ad841d4aa1e7a7c0f88a328734a978d10669491023433180ced51',
+                   (0x4113524C, 0x411359CC): '1c784644087de643404c0554b61944525c5aa8a076f9d8d6926ebbf4cae71c6b'})
 WRAPPER_CLASSES = {'A': 1, 'C': 2, 'F': 3, 'S': 4, 'X': 5}
 VIDEO_MENU_SET = 'video_menu'
 # The patch never programs or erases flash and never touches anything outside MAIN. Stock
 # flash-writing ranges a declaration may never name as a stock call. The verifier keeps its own
 # copy, derives the veneers from the image and refuses any stock call that can reach these.
-FLASH_ROUTINES = ((0xA02BDE000, 0xA02BE1000, 'flash-writing range'),
+FLASH_ROUTINES = ((0xA02BDA000, 0xA02BDD000, 'flash-writing range'),
+                  (0x455CB000, 0x455CE000, 'flash-writing range'),
+                  (0x4090E820, 0x4090EBE8, 'flash-writing range'),
+                  (0x41668438, 0x416692C8, 'flash-writing range'),
+                  (0x40CA8220, 0x40CA8BDC, 'flash-writing range'),
+                  (0x40D72E04, 0x40D72F5C, 'flash-writing range'),
+                  (0x40D759A4, 0x40D76EF8, 'flash-writing range'),
+                  (0x40C07EB8, 0x40C080B4, 'flash-writing range'),
+                  (0x410DE830, 0x410DE860, 'flash-writing range'),
+                  (0x41012ED8, 0x4101E0E8, 'flash-writing range')) if TARGET == 'c200' else (
+                  (0xA02BDE000, 0xA02BE1000, 'flash-writing range'),
                   (0x455CB000, 0x455CE000, 'flash-writing range'),
                   (0x4090EB70, 0x4090EBE8, 'flash-writing range'),
                   (0x416690B8, 0x416692C8, 'flash-writing range'),
@@ -105,13 +178,14 @@ FLASH_ROUTINES = ((0xA02BDE000, 0xA02BE1000, 'flash-writing range'),
 # Stock entry points through which a group may ask stock firmware to persist settings, exactly as
 # stock would issue the request. A group lists the one it calls in save_calls (and stock_calls),
 # requires G2 (the save block lives in G2's state), and carries SAVE_TERM as an install term.
-SAVE_ENTRIES = {0x41003BC0: 'stock settings-save request (str x30 prologue at 0x41003BC0); stock reaches it '
+SAVE_ENTRIES = {0x41003AC8: 'stock settings-save request (C2.00)'} if TARGET == 'c200' else {
+                0x41003BC0: 'stock settings-save request (str x30 prologue at 0x41003BC0); stock reaches it '
                             'only through the service-table word 0xA02958838 = 0x41004D34 (tbz w0,#0 -> ret, else '
                             'b 0x41003BC0); sets busy byte 0xA03D9C278, posts event bit 12 to the settings worker '
                             '0x4100397C and waits for it (synchronous, no timeout in stock). Static reach clean: '
                             'the flash write happens in the worker (0x41003538, which the observer record at '
                             '0x41003A7C replaces and never calls on its own account).'}
-SAVE_BUSY = 0xA03D9C278
+SAVE_BUSY = 0xA03D98278 if TARGET == 'c200' else 0xA03D9C278
 
 
 @dataclass(frozen=True)
@@ -378,10 +452,14 @@ IMENU_TERMS = (Term(address=GUI_HOLD, width=4, mask=4, value=0, equal=True,
 # self-pointer store, the handler registration, the app-id store, the hold-bit set and clear.
 # The words themselves are not stored. GUI_STOCK_SITES lists them (each 4 bytes, in this
 # order) and GUI_STOCK_DIGEST is SHA-256(GUI_STOCK_TAG, then per site: address u64, 4 u32, word).
-GUI_STOCK_SITES = (0x40D59224, 0x40D59228, 0x40D5922C, 0x40D59230, 0x40D59234, 0x40D5A694, 0x40D5A628, 0x40D5A630,
+GUI_STOCK_SITES = (0x40D59214, 0x40D59218, 0x40D5921C, 0x40D59220, 0x40D59224, 0x40D5A684, 0x40D5A618, 0x40D5A620,
+                   0x40D5A940, 0x40D5D434, 0x40D5D438, 0x40D5B360, 0x40D5B364) if TARGET == 'c200' else (
+                   0x40D59224, 0x40D59228, 0x40D5922C, 0x40D59230, 0x40D59234, 0x40D5A694, 0x40D5A628, 0x40D5A630,
                    0x40D5A950, 0x40D5D444, 0x40D5D448, 0x40D5B370, 0x40D5B374)
 GUI_STOCK_TAG = b'z63-gui-stock-v1\0'
-GUI_STOCK_DIGEST = '0d05e11dff781987f65c7d562ad8bc346c8f82ead7282808d45faad672129379'
+GUI_STOCK_DIGEST = ('83074ea563fc3eb77f5bacba12a31a0500224e875d888f1bbdc517902011d4d9'
+                    if TARGET == 'c200' else
+                    '0d05e11dff781987f65c7d562ad8bc346c8f82ead7282808d45faad672129379')
 # The record button: bit 0x2000 (SW1) of the switch snapshot word 0xA0336BDB0 (single-bit test).
 # QM requires it clear over the whole settle and at the last
 # check (a ProRes/N-RAW record start racing G4's type front end).
@@ -550,12 +628,21 @@ class Site:
     callee: int = 0
     link: bool = True                   # code32: the new word is a BL (False: B, for a tail-branch site)
     order: tuple = ()                   # ((role, group id), ...)
+    ranks: tuple = ()                   # one rank per address (rising), or () for `rank` on every word
+    region: tuple = ()                  # (lo, hi): the addresses are the callee's stock BL calls inside it only
+    declare_unused: bool = True         # empty macros in the build header without a contributor
 
     def words(self):
         """((address, old), ...) of every record of the site."""
         if self.addresses:
             return tuple((a, bl_word(a, self.callee)) for a in self.addresses)
         return ((self.address, self.old),)
+
+    def rank_of(self, address):
+        """The rank of the site's record at `address`."""
+        if self.ranks:
+            return self.ranks[self.addresses.index(address)]
+        return self.rank
 
     def roles(self):
         out = []
@@ -649,8 +736,8 @@ def _need(ok, why):
 
 
 DATA_RANGE = (0xA02808000, 0xA05000000)
-TEST_ASSETS = (0x401AA000, 0x401AC000)    # assets of test-only groups (the reserve between G2 and G3 assets)
-TEST_TEXT_SLOTS = (296, 299)
+TEST_ASSETS = (0x401AA000, 0x401AB000)    # assets of test-only groups (lower half of the former reserve; G12 has the upper)
+TEST_TEXT_SLOTS = ((296, 299),)
 _PCREL = ((0x9F000000, 0x10000000), (0x9F000000, 0x90000000), (0x3B000000, 0x18000000),   # adr, adrp, ldr literal
           (0x7C000000, 0x14000000), (0xFF000010, 0x54000000), (0x7E000000, 0x34000000), (0x7E000000, 0x36000000))
 
@@ -683,6 +770,14 @@ def check(groups, site_map):
         _need(not s.addresses or (s.kind == 'code32' and s.callee and s.link and len(set(s.addresses)) == len(s.addresses)),
               f'site {s.name}: several addresses need a code32 BL site of one callee')
         _need(s.set != VIDEO_MENU_SET or VIDEO_MENU_RANKS.get(s.rank) == f'site {s.name}', f'site {s.name}: video-menu rank {s.rank} is not reserved for it')
+        _need(not s.ranks or (s.addresses and len(s.ranks) == len(s.addresses) and s.set and s.set != VIDEO_MENU_SET
+                              and s.ranks[0] == s.rank and all(isinstance(k, int) and 1 <= k < 256 for k in s.ranks)
+                              and all(a < b for a, b in zip(s.ranks, s.ranks[1:]))),
+              f'site {s.name}: ranks need one rising rank per address, the first equal to rank, in a set')
+        _need(not s.region or (s.addresses and len(s.region) == 2 and s.region[0] < s.region[1]
+                               and all(s.region[0] <= a < s.region[1] for a in s.addresses)),
+              f'site {s.name}: region needs call sites inside it')
+        _need(isinstance(s.declare_unused, bool), f'site {s.name}: declare_unused')
         _need(len(set(s.order)) == len(s.order) and all(isinstance(r, str) and r.isidentifier() and 1 <= gid < GROUP_BITS for r, gid in s.order),
               f'site {s.name}: order')
         for at, old in s.words():
@@ -698,10 +793,11 @@ def check(groups, site_map):
         ids[g.id] = g.name
         _need(g.id in PLAN_IDS or g.id == MARKER or g.test_only, f'{g.name}: id {g.id} is not a migration-plan id')
         lo, hi = g.slot
-        _need(lo % 0x1000 == 0 and hi % 0x1000 == 0 and POOL[0] <= lo < hi <= POOL[1], f'{g.name}: slot {lo:#x}..{hi:#x}')
-        _need(g.test_only == (TEST_SLOT[0] <= lo < TEST_SLOT[1]), f'{g.name}: only test-only groups use the test slot')
+        _need(lo % 0x200 == 0 and hi % 0x200 == 0 and POOL[0] <= lo < hi <= POOL[1], f'{g.name}: slot {lo:#x}..{hi:#x}')
+        _need(g.test_only == (TEST_SLOT[0] <= lo < TEST_SLOT[1]) or (g.id == 15 and TARGET == 'c200'),
+              f'{g.name}: only test-only groups use the test slot')
         if g.test_only:
-            _need(hi <= TEST_SLOT[1] and g.id not in PLAN_SLOTS, f'{g.name}: a test-only group uses ids 12-15 and the test slot')
+            _need(hi <= TEST_SLOT[1] and g.id not in PLAN_SLOTS, f'{g.name}: a test-only group uses ids 14-15 and the test slot')
             asset_ranges = (TEST_ASSETS,)
             text_range = TEST_TEXT_SLOTS
         else:
@@ -765,7 +861,7 @@ def check(groups, site_map):
             rows.append(g.name)
         # Text slots.
         for slot in g.text_slots:
-            _need(text_range is not None and text_range[0] <= slot <= text_range[1], f'{g.name}: text slot {slot} is not reserved for group {g.id}')
+            _need(any(a <= slot <= b for a, b in tuple(text_range or ())), f'{g.name}: text slot {slot} is not reserved for group {g.id}')
         # Clones.
         names = set()
         for c in g.clones:

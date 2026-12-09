@@ -49,7 +49,11 @@
 typedef uint8_t u8;typedef uint16_t u16;typedef uint32_t u32;typedef uint64_t u64;
 
 #define G3 3u
+#ifdef Z63_TARGET_C200
+#define TYPE_BYTE 0xa03437ed0ull   /* recording file type (2/3 H.265, 4 ProRes, C2.00) */
+#else
 #define TYPE_BYTE 0xa0343bed0ull   /* recording file type (2/3 H.265, 4 ProRes) */
+#endif
 #define NP 21u
 /* Extension ids answered by the readers: 25, or 31 with G10 ENT variant 'mark' (rows 0x7019..0x701E
  * point at G10's derived marked icons; indicators.py passes -DZ63_G3_EXT=31). */
@@ -122,8 +126,13 @@ __asm__(
 "5:sub w17,w17,#7,lsl #12\n"
 "  cmp w17,#" Z63_G3_EXT_S "\n"
 "  b.hs 9f\n"
+#ifdef Z63_TARGET_C200
+"  movz x16,#0xcd78\n"              /* C2.00 slot 0xA02FBCD78 holds the stock value reader */
+"  movk x16,#0x02fb,lsl #16\n"
+#else
 "  movz x16,#0x0d78\n"              /* the slot still holds the stock value reader */
 "  movk x16,#0x02fc,lsl #16\n"
+#endif
 "  movk x16,#0xa,lsl #32\n"
 "  ldr x16,[x16]\n"
 "  movz x9,#0x9b30\n"

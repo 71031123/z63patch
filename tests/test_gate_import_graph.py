@@ -44,11 +44,13 @@ GATE_MODULES = {'z63patch'} | {'z63patch.' + name for name in (
     'arm_time', 'deflate', 'gate', 'gate_icons', 'gate_linker', 'image', 'linker', 'log_icons',
     'package', 'package_contract', 'package_gate', 'package_keys', 'package_verify', 'publish',
     'verify_arm_time', 'verify_gate', 'video_icons', 'video_lv_icons', 'gate_groups',
-    'gate_groups.desqueeze', 'gate_groups.h265', 'gate_groups.indicators', 'gate_groups.log',
-    'gate_groups.marker', 'gate_groups.menu', 'gate_groups.nraw', 'gate_groups.open_gate',
+    'nlog_nr_tables', 'nlog_tdnr',
+    'gate_groups.blacklevel', 'gate_groups.desqueeze', 'gate_groups.h265', 'gate_groups.indicators', 'gate_groups.log',
+    'gate_groups.marker', 'gate_groups.menu', 'gate_groups.nlognr', 'gate_groups.nraw', 'gate_groups.open_gate',
     'gate_groups.open_gate_af', 'gate_groups.open_gate_entries', 'gate_groups.open_gate_geom',
     'gate_groups.open_gate_imenu', 'gate_groups.open_gate_play', 'gate_groups.open_gate_rec',
-    'gate_groups.prores', 'gate_groups.viewassist', 'gate_groups.sites', 'gate_groups.sites.lv_display',
+    'gate_groups.precapture', 'gate_groups.prores', 'gate_groups.viewassist', 'gate_groups.zhfont', 'gate_groups.sites',
+    'gate_groups.sites.h265_copy', 'gate_groups.sites.lv_display',
     'gate_groups.sites.nctg_class', 'gate_groups.sites.nraw_budget', 'gate_groups.sites.nraw_copy',
     'gate_groups.sites.pb_preview', 'gate_groups.sites.prores_copy', 'gate_groups.sites.video_refresh')}
 

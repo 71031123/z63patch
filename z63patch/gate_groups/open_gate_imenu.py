@@ -80,7 +80,7 @@ Asset (DERIVED, built from the user's MAIN, recomputed by the verifier): the str
 (stock 0..16, then the twins'). ASSETS (C, open_gate_imenu.c): the 23 label numbers."""
 import struct
 
-from . import Asset, Code, Derived, bl_word
+from . import Asset, Code, Derived, bl_word, TARGET
 from ..image import Image, require
 
 # ---- stock words ----
@@ -94,22 +94,52 @@ LAPPLY, DAPPLY, SESSION_END = 0x403FFE38, 0x403FFCEC, 0x410E14C0
 AVAIL, CODES_SEARCH = 0x403AF5C8, 0x403FEF58
 MATCH, PREV, NEXT, STRIP_SET, LABELS_SET = 0x40506010, 0x40504C14, 0x40504C88, 0x404C5E28, 0x404793E4
 DIAL, STRIP = 0x40505CC4, 0x404802F8
-ROWS_HIGH, ROWS_NORMAL = 0x42BBB340, 0x42BBB4D8          # 17 x {size, rate, 0, quality, index, code}
-CONDITIONS = 0x43AC81B8                                   # 17 availability ids
-WRAP = 0x42BB8758                                         # wrap word per file type - 1 (N-RAW: [5] = 17)
+if TARGET == 'c200':
+    ROWS_HIGH, ROWS_NORMAL = 0x42BBB350, 0x42BBB4E8
+    CONDITIONS = 0x43AC7B38
+    WRAP = 0x42BB8768
+else:
+    ROWS_HIGH, ROWS_NORMAL = 0x42BBB340, 0x42BBB4D8          # 17 x {size, rate, 0, quality, index, code}
+    CONDITIONS = 0x43AC81B8                                   # 17 availability ids
+    WRAP = 0x42BB8758                                         # wrap word per file type - 1 (N-RAW: [5] = 17)
 STRIP_OBJ, STRIP_REC = 0xA034826F8, 0xA03482D18
 ICONS_HIGH, ICONS_NORMAL, LABELS = 0xA028C00AC, 0xA028C00CE, 0xA028C00F0
 LABEL_LIST = 0xA03483CB8
 SESSION_BYTE, ITEM = 0xA03427F34, 0xA03488638
-STOCK, ROWS = 17, 23
-TWINS = (2, 3, 4, 7, 8, 9)                                # 6K 30/25/24p, 4K 30/25/24p
-TWIN_PAIRS = ((6, 6), (6, 7), (6, 8), (4, 6), (4, 7), (4, 8))
+STOCK, ROWS = 17, 27
+TWINS = tuple(range(10))                                  # 6K 60/50/30/25/24p, 4K 60/50/30/25/24p
+TWIN_PAIRS = ((6, 4), (6, 5), (6, 6), (6, 7), (6, 8), (4, 4), (4, 5), (4, 6), (4, 7), (4, 8))
 FOREIGN_ICONS = (0x1641, 0x1640, 0x163F, 0x162F, 0x162D, 0x162B)   # never used
 
 # ---- the derived asset (offsets mirrored in open_gate_imenu.c, IM_OFF_*; checked by the tests) ----
 DERIVED_LO, DERIVED_HI = 0x401F4000, 0x401F6000
 OFF_ICONS_HIGH, OFF_ICONS_NORMAL, OFF_COND = 0x000, 0x040, 0x080
-DERIVED_BYTES = OFF_COND + 4 * ROWS
+H265_STOCK, H265_ROWS = 21, 26
+H265_TWINS = (7, 8, 9, 10, 11)
+H265_ICONS, H265_COND2, H265_COND3 = 0xA028BFF64, 0x43AC7A80, 0x43AC7A2C
+OFF_H265_ICONS, OFF_H265_COND2, OFF_H265_COND3 = 0x100, 0x140, 0x1C0
+# C2.00 OK-pressed i-Menu LIST derived tables (0x240..0x19B0, 6,576 B <= 8,192 B):
+LIST_H265_ICONS_STOCK = 0xA02856F10
+LIST_H265_LABELS_STOCK = 0xA02891918
+LIST_NRAW_ICONS_HI_STOCK = 0xA028938F8
+LIST_NRAW_ICONS_LO_STOCK = 0xA02893A90
+LIST_NRAW_LABELS_STOCK = 0xA02892FF0
+OFF_LIST_H265_ICONS = 0x240
+OFF_LIST_H265_LABELS = 0x4B0
+OFF_LIST_NRAW_ICONS_HI = 0x720
+OFF_LIST_NRAW_ICONS_LO = 0x9A8
+OFF_LIST_NRAW_LABELS = 0xC30
+OFF_LIST_DESC_H265_LCD = 0xEC0
+OFF_LIST_DESC_H265_EVF = 0xFD8
+OFF_LIST_DESC_NRAW_LCD = 0x10F0
+OFF_LIST_DESC_NRAW_EVF = 0x1550
+DERIVED_BYTES = 0x19B0 if TARGET == 'c200' else (OFF_COND + 4 * ROWS)
+# C2.00 OK-pressed i-Menu LIST hook sites (all BL->BL):
+LIST_OBJ_SITES = (0x40475948, 0x40475C58, 0x40475CF0, 0x404AA584, 0x4050D474)
+LIST_OBJ_CALLEE = 0x403EDB18
+LIST_COPY_SITE, LIST_COPY_CALLEE = 0x404F9F78, 0x4163A940
+LIST_CUR_H_SITE, LIST_CUR_N_SITE, LIST_CUR_CALLEE = 0x404FF5D8, 0x404FF738, 0x404FD95C
+LIST_TITLE_SITE, LIST_TITLE_CALLEE = 0x404EBFE8, 0x40409F44
 ASSET = (0x401F1100, 0x401F2000)                          # C asset: the 23 strip labels
 LABEL_NUMBERS = tuple(range(2238, 2238 + STOCK)) + tuple(2238 + t for t in TWINS)
 
@@ -147,6 +177,54 @@ def tables(original):
         require(not set(icons) & set(FOREIGN_ICONS), 'a foreign icon in the i-menu strip')
         out[name] = (off, struct.pack('<%dH' % ROWS, *icons))
     out['conditions'] = (OFF_COND, struct.pack('<%dI' % ROWS, *extend(_u32s(image, CONDITIONS, STOCK))))
+    if TARGET == 'c200':
+        h_ic = _u16s(image, H265_ICONS, H265_STOCK)
+        h_ic = h_ic + [h_ic[t] for t in H265_TWINS]
+        out['h265_icons'] = (OFF_H265_ICONS, struct.pack('<%dH' % H265_ROWS, *h_ic))
+        c2 = _u32s(image, H265_COND2, H265_STOCK)
+        c2 = c2 + [c2[t] for t in H265_TWINS]
+        out['h265_cond2'] = (OFF_H265_COND2, struct.pack('<%dI' % H265_ROWS, *c2))
+        c3 = _u32s(image, H265_COND3, H265_STOCK)
+        c3 = c3 + [c3[t] for t in H265_TWINS]
+        out['h265_cond3'] = (OFF_H265_COND3, struct.pack('<%dI' % H265_ROWS, *c3))
+
+        def _ext_24b(stock_va, n_stock, twins):
+            rows = [list(struct.unpack('<6I', image.read(stock_va + 24 * i, 24))) for i in range(n_stock)]
+            for k, t in enumerate(twins):
+                r = list(rows[t])
+                r[0] = n_stock + k
+                rows.append(r)
+            return b''.join(struct.pack('<6I', *r) for r in rows)
+
+        def _pack_desc(wid, tbl_va, cnt, slot_idx):
+            return struct.pack(
+                '<IIQQQQQQ',
+                wid, 0, tbl_va, cnt,
+                0xA035C90F8 + 8 * slot_idx,
+                0xA035C92D0 + 8 * slot_idx,
+                0xA035C94A8 + 8 * slot_idx,
+                0xA035C9680 + 8 * slot_idx,
+            )
+
+        out['list_h265_icons'] = (OFF_LIST_H265_ICONS, _ext_24b(LIST_H265_ICONS_STOCK, H265_STOCK, H265_TWINS))
+        out['list_h265_labels'] = (OFF_LIST_H265_LABELS, _ext_24b(LIST_H265_LABELS_STOCK, H265_STOCK, H265_TWINS))
+        out['list_nraw_icons_hi'] = (OFF_LIST_NRAW_ICONS_HI, _ext_24b(LIST_NRAW_ICONS_HI_STOCK, STOCK, TWINS))
+        out['list_nraw_icons_lo'] = (OFF_LIST_NRAW_ICONS_LO, _ext_24b(LIST_NRAW_ICONS_LO_STOCK, STOCK, TWINS))
+        out['list_nraw_labels'] = (OFF_LIST_NRAW_LABELS, _ext_24b(LIST_NRAW_LABELS_STOCK, STOCK, TWINS))
+        out['list_desc_h265_lcd'] = (OFF_LIST_DESC_H265_LCD, b''.join(
+            _pack_desc(0x4B0D + H265_STOCK + k, DERIVED_LO + OFF_LIST_H265_ICONS, H265_ROWS, H265_STOCK + k)
+            for k in range(len(H265_TWINS))))
+        out['list_desc_h265_evf'] = (OFF_LIST_DESC_H265_EVF, b''.join(
+            _pack_desc(0x4C02 + H265_STOCK + k, DERIVED_LO + OFF_LIST_H265_ICONS, H265_ROWS, H265_STOCK + k)
+            for k in range(len(H265_TWINS))))
+        out['list_desc_nraw_lcd'] = (OFF_LIST_DESC_NRAW_LCD, b''.join(
+            _pack_desc(0x4B0D + STOCK + k, DERIVED_LO + OFF_LIST_NRAW_ICONS_HI, ROWS, STOCK + k) +
+            _pack_desc(0x4B0D + STOCK + k, DERIVED_LO + OFF_LIST_NRAW_ICONS_LO, ROWS, STOCK + k)
+            for k in range(len(TWINS))))
+        out['list_desc_nraw_evf'] = (OFF_LIST_DESC_NRAW_EVF, b''.join(
+            _pack_desc(0x4C02 + STOCK + k, DERIVED_LO + OFF_LIST_NRAW_ICONS_HI, ROWS, STOCK + k) +
+            _pack_desc(0x4C02 + STOCK + k, DERIVED_LO + OFF_LIST_NRAW_ICONS_LO, ROWS, STOCK + k)
+            for k in range(len(TWINS))))
     return out
 
 
@@ -209,6 +287,18 @@ def _records():
     code(STRIP_SITE, STRIP_SET, 'g10_im_strip', True, 'A', 'C',
          'i-menu strip bl 0x404C5E28 -> bl g10_im_strip (producer may act: strip record count 23, the asset icon list, '
          'the current position)', stores=True)
+    if TARGET == 'c200':
+        code(LIST_TITLE_SITE, LIST_TITLE_CALLEE, 'g10_im_list_title', True, 'A', 'S',
+             'C2.00 OK-pressed i-menu LIST title widget 0x2227/0x2298 bl 0x40409F44 -> bl g10_im_list_title ([FX 3:2] text slot on 3:2 cells)', stores=True)
+        code(LIST_CUR_H_SITE, LIST_CUR_CALLEE, 'g10_im_list_cur_h', True, 'A', 'C',
+             'C2.00 OK-pressed i-menu H.265 LIST current selection bl 0x404FD95C -> bl g10_im_list_cur_h', stores=True)
+        code(LIST_CUR_N_SITE, LIST_CUR_CALLEE, 'g10_im_list_cur_n', True, 'A', 'C',
+             'C2.00 OK-pressed i-menu N-RAW LIST current selection bl 0x404FD95C -> bl g10_im_list_cur_n', stores=True)
+        code(LIST_COPY_SITE, LIST_COPY_CALLEE, 'g10_im_list_copy', True, 'A', 'C',
+             'C2.00 OK-pressed i-menu LIST option map memcpy bl 0x4163A940 -> bl g10_im_list_copy (extend 21->26 H.265 / 17->27 N-RAW)', stores=True)
+        for obj_site in LIST_OBJ_SITES:
+            code(obj_site, LIST_OBJ_CALLEE, 'g10_im_list_obj', True, 'A', 'C',
+                 f'C2.00 OK-pressed i-menu LIST screen open {obj_site:#x}: bl 0x403EDB18 -> bl g10_im_list_obj (0x66f/0x66c->0x673 LCD, 0x6b7/0x6b4->0x6bb EVF)', stores=False)
     return tuple(out)
 
 
@@ -216,7 +306,9 @@ RECORDS = _records()
 STOCK_CALLS = {'stock_im_lapply': LAPPLY, 'stock_im_dapply': DAPPLY, 'stock_im_session': SESSION_END,
                'stock_im_avail': AVAIL, 'stock_im_codes': CODES_SEARCH, 'stock_im_labels': LABELS_SET,
                'stock_im_match': MATCH, 'stock_im_prev': PREV, 'stock_im_next': NEXT, 'stock_im_strip': STRIP_SET,
-               'stock_im_bind': BIND}
+               'stock_im_bind': BIND,
+               **({'stock_im_list_obj': LIST_OBJ_CALLEE, 'stock_im_memcpy': LIST_COPY_CALLEE,
+                   'stock_im_list_cur': LIST_CUR_CALLEE} if TARGET == 'c200' else {})}
 SAVES = True
 ASSETS = (Asset(ASSET[0], ASSET[1], 'IM: the 23 strip label numbers'),)
 DERIVED = (Derived(DERIVED_LO, DERIVED_HI, 'z63patch.gate_groups.open_gate_imenu:imenu_tables',

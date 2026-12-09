@@ -86,7 +86,7 @@ every build and the switch names the one the six show records call):
    at it, gate_icons.py and indicators.py, only in this variant), else the twin's stock icon.
 In both, every check precedes the first change, each setter must return 1, and any refusal keeps
 the row hidden (stock)."""
-from . import Asset, Code, Derived, bl_word
+from . import Asset, Code, Derived, bl_word, TARGET
 
 LOOKUP, CURSOR, MARK, ROW_STATE = 0x403FEFE0, 0x403C0F8C, 0x403C0FFC, 0x403C2F78
 ROW_CHILD, TEXT_STORE, TEXT_BIND = 0x4052C900, 0x404066C8, 0x4040A1AC
@@ -97,11 +97,15 @@ MARK_SITE = 0x4058F834          # initializer: mark(ctx, matched id, 1)
 # (call site, [FX 3:2] row id, row index, visible twin id) - the forced hides in 0x4058F68C.
 SHOW_SITES = ((0x4058F930, 0x3192, 70, 0x3203), (0x4058F94C, 0x3193, 71, 0x3204), (0x4058F968, 0x3194, 72, 0x3205),
               (0x4058F9F4, 0x3199, 82, 0x3208), (0x4058FA10, 0x319A, 83, 0x3209), (0x4058FA2C, 0x319B, 84, 0x320A))
+SHOW_SITES_RATES = ((0x4058F8F8, 0x3190, 68, 0x3201, 4), (0x4058F914, 0x3191, 69, 0x3202, 5),
+                    (0x4058F9BC, 0x3197, 80, 0x3206, 4), (0x4058F9D8, 0x3198, 81, 0x3207, 5))
+TEXT_SLOTS_RATES = (246, 247, 248, 249)
 PAGE_RECORD, ROWS, EVENTS, COUNT, TABLE = 0xA028CB270, 0x43CB628C, 0x43CB7860, 127, 0x42BD02DC
 ASSET = (0x401F1000, 0x401F1100)
 LABELS = ('[FX 3:2] 6048x4032;  30p', '[FX 3:2] 6048x4032;  25p', '[FX 3:2] 6048x4032;  24p',
           '[FX 3:2] 4032x2688;  30p', '[FX 3:2] 4032x2688;  25p', '[FX 3:2] 4032x2688;  24p')
-TEXT_SLOTS = (286, 287, 288, 289, 290, 291)
+LABEL_SLOTS = (286, 287, 288, 289, 290, 291)
+TEXT_SLOTS = TEXT_SLOTS_RATES + LABEL_SLOTS
 # Row icons: the six hidden rows' stock row+0x14 (never shown) and the visible twins' row+0x14.
 FOREIGN_ICONS = (0x1641, 0x1640, 0x163F, 0x162F, 0x162D, 0x162B)
 TWIN_ICONS = (0x1824, 0x1826, 0x1828, 0x183A, 0x183C, 0x183E)
@@ -162,6 +166,24 @@ def _records(label):
                 f'child 0x4DC0 = {MARK_IDS[k]:#x} (G3 LIVE) or {TWIN_ICONS[k]:#x}, row widget = string {FX_LABEL:#x} "FX"')
         add(at, ROW_STATE, sym, 'A', 'C',
             f'frame-size page forced hide of row {rid:#x} (index {idx}): bl 0x403C2F78 -> bl {sym} (LIVE N-RAW: {what}, state 0)')
+    for k, (at, rid, idx, twin, rate) in enumerate(SHOW_SITES_RATES):
+        what = (f'child 0x4DC0 = twin {twin:#x}\'s icon, row widget = text slot {TEXT_SLOTS_RATES[k]}' if label == 'slot' else
+                f'child 0x4DC0 = twin {twin:#x}\'s icon, row widget = string {FX_LABEL:#x} "FX"')
+        add(at, ROW_STATE, sym, 'A', 'C',
+            f'frame-size page forced hide of row {rid:#x} (index {idx}): bl 0x403C2F78 -> bl {sym} (LIVE N-RAW: {what}, state 0)')
+    if TARGET == 'c200':
+        for at, rid, idx, ft_lbl in (
+            (0x4058F6EC, 0x3107, 12, 'H.265 8-bit 30p'),
+            (0x4058F708, 0x3108, 13, 'H.265 8-bit 25p'),
+            (0x4058F724, 0x3109, 14, 'H.265 8-bit 24p'),
+            (0x4058F740, 0x3118, 36, 'H.265 10-bit 30p'),
+            (0x4058F75C, 0x3119, 37, 'H.265 10-bit 25p'),
+            (0x4058F778, 0x311A, 38, 'H.265 10-bit 24p'),
+            (0x4058F970, 0x319F, 102, 'H.265 60p (repurposed)'),
+            (0x4058F98C, 0x31A0, 103, 'H.265 50p (repurposed)'),
+        ):
+            add(at, ROW_STATE, sym, 'A', 'C',
+                f'C2.00 frame-size page forced hide of {ft_lbl} row {rid:#x} (index {idx}): bl 0x403C2F78 -> bl {sym} (LIVE H.265: [FX 3:2] 3840x2560, state 0)')
     return tuple(out)
 
 

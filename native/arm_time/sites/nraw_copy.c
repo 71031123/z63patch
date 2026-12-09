@@ -18,7 +18,11 @@
  * exactly once with the caller's argument registers x0-x7, the hooks in the site's order.
  * Hook signatures: sites/nraw_copy.h. */
 #include "nraw_copy.h"
+#ifdef Z63_TARGET_C200
+__asm__("Z63_STOCK stock_nraw_copy,0x2210,0x40d2\n");
+#else
 __asm__("Z63_STOCK stock_nraw_copy,0x2220,0x40d2\n");
+#endif
 u64 stock_nraw_copy(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7);
 #define Z63_X_DECLARE_COPY(g,hook) u32 hook(u64 page,u32 phase,void *request,void *row,u32 applied);
 Z63_SITE_NRAW_COPY_COPY(Z63_X_DECLARE_COPY)

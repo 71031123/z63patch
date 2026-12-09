@@ -54,9 +54,15 @@
  *              use +0x38).
  * Both are left as they are at restore (z63r_g10 is 10a's); every reader ANDs with the phase. */
 
+#ifdef Z63_TARGET_C200
+#define OG_PB_OBJECT    0xa0487d630ull
+#define OG_PB_CURRENT   0xa0487d510ull
+#define OG_PB_NCTG      0xa047f6660ull
+#else
 #define OG_PB_OBJECT    0xa04881a70ull  /* main playback object (setup x1) */
 #define OG_PB_CURRENT   0xa04881950ull  /* current record: media id +0, loaded byte +0x14 */
 #define OG_PB_NCTG      0xa047fa6a0ull  /* maker-note tag record of the parsed movie */
+#endif
 #define OG_PB_LATCH     0x38u
 #define OG_PB_N_KIND    6u              /* file kind of an N-RAW file (bits 20..22 of info +4) */
 
@@ -68,28 +74,41 @@ u64 stock_og_pb_table(u64,u64,u64,u64,u64,u64,u64,u64);    /* 0x408088AC film cl
 u64 stock_og_pb_lookup(u64,u64,u64,u64,u64,u64,u64,u64);   /* 0x4081F9DC (id, &file, &information) */
 u64 stock_og_pb_release(u64,u64,u64,u64,u64,u64,u64,u64);  /* 0x408A9258 (file) */
 u64 stock_og_pb_kind(u64,u64,u64,u64,u64,u64,u64,u64);     /* 0x40808BE8 (record, 0): file kind */
+#ifdef Z63_TARGET_C200
+u64 stock_og_pb_dims(u64,u64,u64,u64,u64,u64,u64,u64);     /* 0x40CF941C playback dims writer */
+u64 stock_og_pb_rescase(u64,u64,u64,u64,u64,u64,u64,u64);  /* 0x40D04D78 playback (w,h)->res_case */
+#endif
 
 static inline u32 og_pb_ld16(u64 a){return *(volatile const u16 *)(uintptr_t)a;}
 static inline u32 og_pb_ld8(u64 a){return *(volatile const u8 *)(uintptr_t)a;}
 /* The active sizes an open-gate file reports (its information record, the film getters). */
 static inline u32 og_pb_active(u32 w,u32 h){return w==6048u&&h==4032u?6u:w==4032u&&h==2688u?4u:0u;}
+#ifdef Z63_TARGET_C200
+static inline u32 og_pb_active_h265(u32 w,u32 h){return w==3840u&&h==2560u?2u:0u;}
+#endif
 
-/* 6 or 4 when the file with this id is an open-gate N-RAW file, else 0. The lookup's file
- * object is released as the stock callers do (old og_pb_file). */
+/* 6 or 4 when the file with this id is an open-gate N-RAW file (or 2 for H.265 3840x2560 on C2.00),
+ * else 0. The lookup's file object is released as the stock callers do (old og_pb_file). */
 __attribute__((noinline)) static u32 og_pb_file(u32 id) {
     u64 out[2]={0,0};              /* [0] file object, [1] information record */
     u32 k=0;
     if(stock_og_pb_lookup(id,(u64)(uintptr_t)&out[0],(u64)(uintptr_t)&out[1],0,0,0,0,0)&1u) {
         u64 info=out[1];
-        if(info&&((z63g_ld32(info+4)>>20)&7u)==OG_PB_N_KIND)k=og_pb_active(og_pb_ld16(info+0xc),og_pb_ld16(info+0xe));
+        if(info) {
+            u32 fk=(z63g_ld32(info+4)>>20)&7u;
+            if(fk==OG_PB_N_KIND)k=og_pb_active(og_pb_ld16(info+0xc),og_pb_ld16(info+0xe));
+#ifdef Z63_TARGET_C200
+            else if(fk==2u||fk==3u)k=og_pb_active_h265(og_pb_ld16(info+0xc),og_pb_ld16(info+0xe));
+#endif
+        }
     }
     if(out[0])stock_og_pb_release(out[0],0,0,0,0,0,0,0);
     return k;
 }
 
 /* Kind of a clip from its attribute record (old og_pb_clip): N-RAW (+0x23C = 0x31) at an
- * open-gate active or coded size, or the 1920 x 1080 proxy (+0x23C = 2) whose maker note names an
- * open-gate N-RAW main movie. */
+ * open-gate active or coded size, H.265 (+0x23C = 3) at 3840x2560 (C2.00), or the 1920 x 1080
+ * proxy (+0x23C = 2) whose maker note names an open-gate N-RAW main movie. */
 static u32 og_pb_clip(u64 a) {
     u32 codec=z63g_ld32(a+0x23c),w=z63g_ld32(a),h=z63g_ld32(a+4);
     if(codec==0x31u) {
@@ -97,6 +116,9 @@ static u32 og_pb_clip(u64 a) {
         if(k)return k;
         return w==6060u&&h==4040u?6u:w==4040u&&h==2692u?4u:0u;
     }
+#ifdef Z63_TARGET_C200
+    if(codec==3u)return og_pb_active_h265(w,h);
+#endif
     if(codec!=2u||w!=1920u||h!=1080u)return 0;
     if(og_pb_ld16(OG_PB_NCTG+0xa0)!=2u||og_pb_ld16(OG_PB_NCTG+0xa4)!=1920u||og_pb_ld16(OG_PB_NCTG+0xa6)!=1080u||
        og_pb_ld16(OG_PB_NCTG+0xfa)!=1u||og_pb_ld16(OG_PB_NCTG+0xfc)!=0x31u)return 0;
@@ -107,12 +129,43 @@ static void og_pb_put_latch(u64 p,u64 v) {
     og_put8(p,OG_PLAY_LATCH,(u32)(v>>40)&0xffu);
 }
 
+#ifdef Z63_TARGET_C200
+static u32 og_pb_is_h265_og(u64 p) {
+    if(!p||!z63g_phase(p,G10))return 0;
+    u64 l=__atomic_load_n((const u64 *)(uintptr_t)(p+Z63_STATE_G10+OG_PB_LATCH),__ATOMIC_ACQUIRE);
+    return ((l>>32)&1u)&&(((l>>40)&0xffu)==2u)&&(u32)l==z63g_ld32(OG_PB_CURRENT)&&og_pb_ld8(OG_PB_CURRENT+0x14u);
+}
+#endif
+
 /* ---- setup: 4 BL call sites of 0x40747DBC(media, object) ---- */
 u64 g10_pb_setup(OG_ARGS) {
     u64 p=z63g_page();
     if(p&&z63g_phase(p,G10)&&a1==OG_PB_OBJECT)og_pb_put_latch(p,0);
-    return stock_og_pb_setup(OG_PASS);
+    u64 r=stock_og_pb_setup(OG_PASS);
+#ifdef Z63_TARGET_C200
+    if(p&&z63g_phase(p,G10)&&(r&1u)&&a1) {
+        volatile u32 *obj=(volatile u32 *)(uintptr_t)a1;
+        if(obj[2]==1u&&obj[4]==0xbu&&og_pb_ld16(a1+0xcu)==3840u&&og_pb_ld16(a1+0xeu)==2560u)
+            obj[4]=2u;
+    }
+#endif
+    return r;
 }
+#ifdef Z63_TARGET_C200
+/* ---- C2.00 playback dims (0x40CF941C) & res_case (0x40D04D78) ---- */
+u64 g10_pb_dims(OG_ARGS) {
+    u64 p=z63g_page();
+    u64 r=stock_og_pb_dims(OG_PASS);
+    if(og_pb_is_h265_og(p)&&og_pb_ld16(0xa032e447cull)==3840u&&og_pb_ld16(0xa032e447eull)==2160u)
+        *(volatile u16 *)(uintptr_t)0xa032e447eull=2560u;
+    return r;
+}
+u64 g10_pb_rescase(OG_ARGS) {
+    u64 p=z63g_page();
+    if(p&&z63g_phase(p,G10)&&(u32)a0==3840u&&(u32)a1==2560u)return 2u;
+    return stock_og_pb_rescase(OG_PASS);
+}
+#endif
 
 /* ---- the asm thunks' C halves ---- */
 /* Phase before the stock call (the thunk's first call; z63g_page() first). */
@@ -135,7 +188,23 @@ __attribute__((used,noinline)) void g10_pb_latch(u64 request,u64 object,u32 befo
 struct og_pb_pair{u64 x0,x19;};
 __attribute__((used,noinline)) struct og_pb_pair g10_pb_film_c(u64 record,u64 result,u64 width,u64 height,u32 before) {
     struct og_pb_pair out={result,height};
-    u32 k=og_pb_active((u32)width&0xffffu,(u32)height&0xffffu);
+    u32 w=(u32)width&0xffffu,h=(u32)height&0xffffu;
+    u32 k=og_pb_active(w,h);
+#ifdef Z63_TARGET_C200
+    u32 hk=k?0u:og_pb_active_h265(w,h);
+    if((!k&&!hk)||!before||!record)return out;
+    u64 p=z63g_page();
+    if(!p||z63g_phase(p,G10)!=before)return out;
+    u32 fk=(u32)stock_og_pb_kind(record,0,0,0,0,0,0,0);
+    if(k&&fk==OG_PB_N_KIND) {
+        out.x0=0;
+        out.x19=(height&~0xffffull)|(k==6u?3402u:2268u);
+    } else if(hk&&(fk==2u||fk==3u)) {
+        out.x0=0;
+        out.x19=(height&~0xffffull)|2160u;
+    }
+    return out;
+#else
     if(!k||!before||!record)return out;
     u64 p=z63g_page();
     if(!p||z63g_phase(p,G10)!=before)return out;
@@ -143,6 +212,7 @@ __attribute__((used,noinline)) struct og_pb_pair g10_pb_film_c(u64 record,u64 re
     out.x0=0;
     out.x19=(height&~0xffffull)|(k==6u?3402u:2268u);
     return out;
+#endif
 }
 
 /* Thunks. Frame 0x60: x29/x30, x0-x8 of the caller (+0x10..+0x50), phase (+0x58). The acquire

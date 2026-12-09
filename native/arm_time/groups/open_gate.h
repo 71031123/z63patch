@@ -116,6 +116,30 @@
 #define OG_SYNC_FOREIGN 0x80u
 
 /* ---- stock words the decision reads (verified against the stock image by the 10a tests) ---- */
+#ifdef Z63_TARGET_C200
+#define OG_SLOT_FILE_TYPE 0xa03f0aee0ull
+#ifndef Z63_SLOT_KEY_0F4E
+#define Z63_SLOT_KEY_0F4E 0xa03f0b110ull
+#endif
+#ifndef Z63_SLOT_KEY_0F50
+#define Z63_SLOT_KEY_0F50 0xa03f0b118ull
+#endif
+#ifndef Z63_SLOT_KEY_0F3F
+#define Z63_SLOT_KEY_0F3F 0xa03f0afc4ull
+#endif
+#ifndef Z63_SLOT_KEY_0F40
+#define Z63_SLOT_KEY_0F40 0xa03f0afc8ull
+#endif
+#ifndef Z63_SLOT_KEY_0F41
+#define Z63_SLOT_KEY_0F41 0xa03f0afccull
+#endif
+#ifndef Z63_SLOT_KEY_0F42
+#define Z63_SLOT_KEY_0F42 0xa03f0afd0ull
+#endif
+#define OG_MOVIE_WORD 0xa048b6d20ull
+#define OG_PIPE_STATE 0xa03d3e100ull
+#define OG_PIPE_CLASS 0xa03d3e108ull
+#else
 #define OG_SLOT_FILE_TYPE 0xa03f0eee0ull   /* = Z63_SLOT_FILE_TYPE; 6 is N-RAW */
 /* Keys 0x05000F4E (N-RAW size) and 0x05000F50 (N-RAW rate): their SETTING_GET slots, proven with
  * tools/gen_setting_slots.py's equivalence method (67 cases each, 0 mismatches);
@@ -129,23 +153,41 @@
 #define OG_MOVIE_WORD 0xa048bb160ull       /* movie-RECORDING readiness (1 can record): decision points; readers: word 1, or OG_MPLAN while running */
 #define OG_PIPE_STATE 0xa03d42100ull       /* live-view pipeline state: 2 running */
 #define OG_PIPE_CLASS 0xa03d42108ull       /* pipeline class (0x410538FC): movie path 6..0xB; no card input */
+#endif
 #define OG_MOVIE_CLASSES 0xfc0u            /* bits 6..11 */
-/* Movie live view RUNNING: pipeline state 2 and a movie-path class. A card pull leaves both as they
- * are (emulator: 2/7 with the readiness word 0); a menu, playback or the
- * lever to photo stops the pipeline (state 0 or 3) before stock re-plans. */
-static inline uint32_t og_running_movie(void) {
-    uint32_t c=*(volatile const uint32_t *)(uintptr_t)OG_PIPE_CLASS;
-    return *(volatile const uint32_t *)(uintptr_t)OG_PIPE_STATE==2u&&c<32u&&((OG_MOVIE_CLASSES>>c)&1u);
-}
+#ifdef Z63_TARGET_C200
+#define OG_STORED_WORD 0xa03f0aef4ull
+#define OG_CAPTURE     0xa048b6c04ull
+#define OG_MOVIE_WORK  0xa03320ce0ull
+#define OG_MOVIE_OUT   0xa03320dc8ull
+#else
 #define OG_STORED_WORD 0xa03f0eef4ull      /* = Z63S_WORD (save_api.h): the stored settings word */
+#define OG_CAPTURE     0xa048bb044ull      /* = the core's CAPTURE_WORK (H.265/stills capture) */
 #define OG_MOVIE_WORK  0xa03324ce0ull      /* = the core's MOVIE_WORK (recording) */
 #define OG_MOVIE_OUT   0xa03324dc8ull      /* = the core's MOVIE_OUTSTANDING */
+#endif
+/* Movie live view RUNNING: pipeline state 2 and a movie-path class, or stop-rec poster flush
+ * (pipeline state 4 while capture_work or movie_work is still nonzero). A card pull leaves 2/7 as
+ * they are; a card-full auto-stop transitions pipe_state 2->4 while capture_work==2; a menu,
+ * playback, idle shutdown or lever to photo has class outside OG_MOVIE_CLASSES or work == 0. */
+static inline uint32_t og_running_movie(void) {
+    uint32_t c=*(volatile const uint32_t *)(uintptr_t)OG_PIPE_CLASS;
+    if(c>=32u||!((OG_MOVIE_CLASSES>>c)&1u))return 0;
+    uint32_t ps=*(volatile const uint32_t *)(uintptr_t)OG_PIPE_STATE;
+    if(ps==2u)return 1u;
+    return ps==4u&&(*(volatile const uint32_t *)(uintptr_t)OG_CAPTURE!=0u||
+                    *(volatile const uint32_t *)(uintptr_t)OG_MOVIE_WORK!=0u);
+}
 
 /* ---- budget facts (verified from stock code by the 10a tests) ----
  * 0x40E67D0C: bytes = factor[idx] * w * h / 80 (idx > 8: factor 0), rounded up to 512 for
  * request type 10 (down otherwise); factor table 0xA02B1453C = 10,20,30,40,50,60,70,15,25.
  * N-RAW ring (memory plan entry 0xA02B5FFD8.. : total 1,350,841,344 = 174 x 7,763,456). */
+#ifdef Z63_TARGET_C200
+#define OG_FACTORS     0xa02b0f8acull
+#else
 #define OG_FACTORS     0xa02b1453cull
+#endif
 #define OG_RING_SLOT   7763456u
 #define OG_HIGH_INDEX_6K 8u                /* 2.5 bit/px: 7,650,816 B at 6060x4040 (fits) */
 #define OG_NRAW_TYPE 10u                  /* request type of a movie N-RAW frame: the only type the cap changes */
@@ -184,12 +226,26 @@ static inline __attribute__((always_inline)) uint32_t og_rule_chosen(const volat
     if(!v.open_gate)return d<<8|2u;
     return d<<8|(uint32_t)!og_rule_stale(g,d);
 }
-/* The slots part: file type N-RAW (6), native N-RAW size 6 or 4, rate 6..8 -> the size, else 0. */
+/* The slots part: file type N-RAW (6), native N-RAW size 6 or 4, rate 6..8 -> the size;
+ * C2.00 also allows H.265 10-bit (3) / 8-bit (2), native 4K size 2, rate 6..8 -> kind 2. */
 static inline __attribute__((always_inline)) uint32_t og_rule_slots(void) {
-    if(*(volatile const uint32_t *)(uintptr_t)OG_SLOT_FILE_TYPE!=6u)return 0;
-    uint32_t size=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F4E,rate=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F50;
-    if(size!=6u&&size!=4u)return 0;
-    return rate>=6u&&rate<=8u?size:0u;
+    uint32_t ft=*(volatile const uint32_t *)(uintptr_t)OG_SLOT_FILE_TYPE;
+    if(ft==6u) {
+        uint32_t size=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F4E,rate=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F50;
+        if(size!=6u&&size!=4u)return 0;
+        return rate>=4u&&rate<=8u?size:0u;
+    }
+#ifdef Z63_TARGET_C200
+    if(ft==3u) {
+        uint32_t size=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F41,rate=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F42;
+        return size==2u&&rate>=4u&&rate<=8u?2u:0u;
+    }
+    if(ft==2u) {
+        uint32_t size=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F3F,rate=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F40;
+        return size==2u&&rate>=4u&&rate<=8u?2u:0u;
+    }
+#endif
+    return 0;
 }
 /* The kind g10_replan latches in movie view (LIVE, readiness 1) for this stored word: 0 while a plan
  * post-fix marked a foreign record field (OG_PLAN_MARK), else the rule above. Pure (no marks). */

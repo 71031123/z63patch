@@ -91,19 +91,52 @@ typedef uint8_t u8;typedef uint16_t u16;typedef uint32_t u32;typedef uint64_t u6
 #define FOURCC_PROXY 0x6170636fu    /* apco */
 #define TEMPLATE     0x42b7145aull  /* 86-byte stock sample description ("apch", "Apple ProRes 422 HQ") */
 #define TEMPLATE_LEN 0x56u
+#ifdef Z63_TARGET_C200
+#define SHOOT_LABEL  0x42beb158ull  /* "ProRes 422 HQ" (C2.00) */
+#else
 #define SHOOT_LABEL  0x42beb148ull  /* "ProRes 422 HQ" */
+#endif
 #define RATE_TABLE   0x42b72828ull  /* 12 stock rows of 24 B; u64 rate at +16 */
 #define RATE_ROWS    12u
 #define PLAY_VALID   0x80u
 #define HOLD         (Z63_STATE_G4+4u)   /* Anchor value word (gate_api.h): state bytes 4..7 */
+#ifdef Z63_TARGET_C200
+#define GLOBAL_ROW   0xa03321c10ull      /* the rate row task copies at movie-subsystem start (C2.00) */
+#else
 #define GLOBAL_ROW   0xa03325c10ull      /* the rate row task 0x40D2518C copies at movie-subsystem start */
+#endif
+#ifdef Z63_PRRAW
+#define RAW_TEMPLATE    0x42b714caull   /* 86-byte stock sample description ("aprh", "Apple ProRes RAW HQ") */
+#ifdef Z63_TARGET_C200
+#define RAW_SHOOT_LABEL 0x42beb14aull   /* "ProRes RAW HQ" (C2.00) */
+#define TYPE_RAW_SIZE   0xa03320d74ull
+#define TYPE_RAW_RATE   0xa03320d70ull
+#else
+#define RAW_SHOOT_LABEL 0x42beb13aull   /* "ProRes RAW HQ", the key-5 entry of the stock table 0x4408A060 */
+#define TYPE_RAW_SIZE   0xa03324d74ull  /* request +0x74: - 3 < 3 on the RAW branch (0x40D22A48..0x40D22A54) */
+#define TYPE_RAW_RATE   0xa03324d70ull  /* request +0x70: - 3 < 3 on the RAW branch (0x40D22A7C..0x40D22A8C) */
+#endif
+#define FOURCC_RAW_HQ   0x61707268u     /* aprh */
+#define FOURCC_RAW      0x6170726eu     /* aprn */
+#define RAW_SEEN        0x04u           /* state byte 0 bit 2: the last parsed clip was ProRes RAW */
+#define RAW_TYPE_HQ     4u              /* the encoder type the RAW branch stores for quality word 0 */
+#define RAW_TYPE_NORMAL 5u
+#define GRADE(g) ((g)&0xffu)
+static inline u32 prraw_normal(u32 g){return (g>>8)&1u;}
+#else
+#define GRADE(g) (g)
+#endif
 
 u64 stock_play_text(u64,u64,u64,u64,u64,u64,u64,u64);
 u64 stock_template(u64,u64,u64,u64,u64,u64,u64,u64);
 u64 stock_shoot_label(u64,u64,u64,u64,u64,u64,u64,u64);
 u32 stock_be32(u64 at);
 u32 g4_fourcc_c(u32 fourcc,u64 raw);
+#ifdef Z63_PRRAW
+u32 g4_type_c(u32 value,u64 raw,u64 at,u32 raw_branch);
+#else
 u32 g4_type_c(u32 value,u64 raw,u64 at);
+#endif
 void g4_type_post(u64 x8,u64 raw);
 void stock_type_next(void);
 u64 g4_play_label(u64,u64,u64,u64,u64,u64,u64,u64);
@@ -114,6 +147,10 @@ u64 g4_shoot_label(u64,u64,u64,u64,u64,u64,u64,u64);
 static const char play_labels[4][14]={"ProRes 422 HQ","ProRes 422","ProRes 422 LT","ProRes Proxy"};
 static const char shoot_labels[4][14]={"ProRes 422 HQ","ProRes 422","ProRes 422 LT","ProRes Proxy"};
 static const char names[4][23]={"Apple ProRes 422 HQ","Apple ProRes 422","Apple ProRes 422 LT","Apple ProRes 422 Proxy"};
+#ifdef Z63_PRRAW
+static const char raw_labels[2][14]={"ProRes RAW HQ","ProRes RAW"};
+static const char raw_edit[21]="n\x10" "Apple ProRes RAW";
+#endif
 /* Rate scale (numerator over 220), by grade. */
 static const u32 rate_num[4]={220,147,102,45};
 
@@ -139,13 +176,22 @@ static inline u32 prores_field(u32 word) {
     u32 v=(word>>16)&255u;
     if(((word>>8)&255u)==0x63u&&v<=3u&&(word>>24)==crc_byte(crc_byte(0,0x63u),v))return v;   /* legacy */
     u32 payload=(word>>8)&65535u,m=payload&0xe000u;
-    if((m!=0xa000u&&m!=0xc000u)||!z63_og_term_ok(payload,crc_byte(crc_byte(0,payload&255u),payload>>8)^(word>>24)))return 0xffu;
+    if(!Z63_MARK_OK(m)||!z63_og_term_ok(payload,crc_byte(crc_byte(0,payload&255u),payload>>8)^(word>>24)))return 0xffu;
+#ifdef Z63_PRRAW
+    u32 h=(payload>>2)&7u,l=(payload>>8)&3u;
+    if(h==7u&&l>=2u)return 0xffu;
+    return (payload&3u)|(h>=5u||l==3u?0x100u:0u);
+#else
     if(((payload>>2)&7u)>=5u||((payload>>8)&3u)>=3u)return 0xffu;    /* z63_settings_valid: h265 < 5, log < 3 */
     return payload&3u;
+#endif
 }
 
 /* Inside an ACT hold: the published grade when the word is a record that names it, else
  * 0xff (an empty or foreign word, or a publication that stayed busy: pass through). */
+#ifdef Z63_PRRAW
+__attribute__((noinline))
+#endif
 static u32 held_grade(u64 p) {
     u64 e=z63g_effective(p);
     if(!e)return 0xffu;
@@ -189,20 +235,35 @@ __asm__(
 "  movz w1,#0x7267\n"               /* the path to 0x40CEB330: (s32)w0 <= "aprg" ... */
 "  movk w1,#0x6170,lsl #16\n"
 "  cmp w0,w1\n"
+#ifdef Z63_PRRAW
+"  b.gt 8f\n"
+#else
 "  b.gt 9f\n"
+#endif
 "  movz w1,#0x4157\n"               /* ... and w0 != "NRAW" */
 "  movk w1,#0x4e52,lsl #16\n"
 "  cmp w0,w1\n"
 "  b.eq 9f\n"
+#ifdef Z63_PRRAW
+"8:movz x16,#0xae20\n"
+#else
 "  movz x16,#0xae20\n"
+#endif
 "  movk x16,#0x028c,lsl #16\n"
 "  movk x16,#0xa,lsl #32\n"
 "  ldar x1,[x16]\n"
+#ifdef Z63_PRRAW
+"  bl g4_fourcc_c\n"
+"  cbz w0,9f\n"
+"  mov w0,w0\n"
+"  str x0,[sp]\n"
+#else
 "  bl g4_fourcc_c\n"                /* w0 = the FourCC; 1: accept as apch */
 "  cbz w0,9f\n"
 "  movz w0,#0x6368\n"
 "  movk w0,#0x6170,lsl #16\n"
 "  str x0,[sp]\n"
+#endif
 "9:ldp x0,x1,[sp]\n"
 "  ldp x2,x3,[sp,#16]\n"
 "  ldp x4,x5,[sp,#32]\n"
@@ -218,6 +279,24 @@ __asm__(
 ".size g4_fourcc,.-g4_fourcc\n"
 );
 
+#ifdef Z63_PRRAW
+u32 g4_fourcc_c(u32 fourcc,u64 raw) {
+    u64 p=page_of(raw);
+    if(!p||!z63g_phase(p,G4))return 0;
+    u32 st,out=0;
+    switch(fourcc) {
+    case FOURCC_HQ:st=PLAY_VALID;break;
+    case FOURCC_422:st=PLAY_VALID|1u;out=FOURCC_HQ;break;
+    case FOURCC_LT:st=PLAY_VALID|2u;out=FOURCC_HQ;break;
+    case FOURCC_PROXY:st=PLAY_VALID|3u;out=FOURCC_HQ;break;
+    case FOURCC_RAW_HQ:st=PLAY_VALID|RAW_SEEN;break;
+    case FOURCC_RAW:st=PLAY_VALID|RAW_SEEN|1u;out=FOURCC_RAW_HQ;break;
+    default:st=0;break;
+    }
+    z63g_state(p,Z63_STATE_G4)[0]=(u8)st;
+    return out;
+}
+#else
 u32 g4_fourcc_c(u32 fourcc,u64 raw) {
     u64 p=page_of(raw);
     if(!p||!z63g_phase(p,G4))return 0;
@@ -232,6 +311,7 @@ u32 g4_fourcc_c(u32 fourcc,u64 raw) {
     z63g_state(p,Z63_STATE_G4)[0]=(u8)(PLAY_VALID|grade);
     return grade!=0;
 }
+#endif
 
 /* ---- record 3: the call after the movie type store, BL 0x40D22B7C (bl 0x40D220D4) ----
  * Every register is saved, x8 (the call site's: 0xA03324E00 exactly on the paths through the
@@ -277,31 +357,60 @@ __asm__(
 ".size g4_type,.-g4_type\n"
 );
 
+#ifdef Z63_TARGET_C200
+#define TYPE_MODE   0xa03320d6cull
+#define TYPE_RANGE1 0xa03320d74ull
+#define TYPE_RANGE2 0xa03320d70ull
+#define TYPE_VALUE  0xa03320d68ull
+#define TYPE_OUT    0xa03320df4ull
+#define TYPE_PASSED 0xa03320e00ull
+#else
 #define TYPE_MODE   0xa03324d6cull   /* request +0x6C: 0 takes the type front end (0x40D22984, 0x40D229AC) */
 #define TYPE_RANGE1 0xa03324d74ull   /* request +0x74: - 1 < 3 on that path (0x40D229C0..0x40D229CC) */
 #define TYPE_RANGE2 0xa03324d70ull   /* request +0x70: - 1 < 3 on that path (0x40D229F0..0x40D22A00) */
 #define TYPE_VALUE  0xa03324d68ull   /* request +0x68: the value 0x40D22A24 loads and 0x40D22A2C compares */
 #define TYPE_OUT    0xa03324df4ull   /* start block +0x18: the store 0x40D22AE4 */
 #define TYPE_PASSED 0xa03324e00ull   /* x8 after 0x40D22B5C..0x40D22B68 (only on the paths through 0x40D22AE4) */
+#endif
 
 /* The old record's rule, for a start that reached 0x40D22A2C with `value`: in FULL the anchor
  * read, and 0x100 | g when value is 0 and the published grade g is 1..3 (else 0). With
  * `at` nonzero (the store ran) and the word there still 0, g is stored there inside the hold. */
+#ifdef Z63_PRRAW
+u32 g4_type_c(u32 value,u64 raw,u64 at,u32 raw_branch) {
+#else
 u32 g4_type_c(u32 value,u64 raw,u64 at) {
+#endif
     u64 p=page_of(raw);
     if(!p||!z63g_act_enter(p,G4))return 0;
     u32 g=z63g_hold_anchor(p,HOLD,held_grade(p));    /* The recording's anchor read */
+#ifdef Z63_PRRAW
+    u32 q=GRADE(g),out=value==0&&q>=1&&q<=3?0x100u|q:0,from=0,to=q;
+    if(raw_branch) {out=value==0&&prraw_normal(g)?0x100u|RAW_TYPE_NORMAL:0;from=RAW_TYPE_HQ;to=RAW_TYPE_NORMAL;}
+    if(out&&at&&z63g_ld32(at)==from)*(volatile u32 *)(uintptr_t)at=to;
+#else
     u32 out=value==0&&g>=1&&g<=3?0x100u|g:0;
     if(out&&at&&z63g_ld32(at)==0)*(volatile u32 *)(uintptr_t)at=g;
+#endif
     z63g_act_leave(p,G4);
     return out;
 }
 
 /* Did this start reach the type front end 0x40D22A2C? Exactly the stock tests on its path. */
+#ifdef Z63_PRRAW
+void g4_type_post(u64 x8,u64 raw) {
+    u32 mode=z63g_ld32(TYPE_MODE);
+    if(mode==0) {
+        if(z63g_ld32(TYPE_RANGE1)-1u>=3u||z63g_ld32(TYPE_RANGE2)-1u>=3u)return;
+    } else if(mode!=1||z63g_ld32(TYPE_RAW_SIZE)-3u>=3u||z63g_ld32(TYPE_RAW_RATE)-3u>=3u)return;
+    g4_type_c(z63g_ld32(TYPE_VALUE),raw,x8==TYPE_PASSED?TYPE_OUT:0,mode);
+}
+#else
 void g4_type_post(u64 x8,u64 raw) {
     if(z63g_ld32(TYPE_MODE)!=0||z63g_ld32(TYPE_RANGE1)-1u>=3u||z63g_ld32(TYPE_RANGE2)-1u>=3u)return;
     g4_type_c(z63g_ld32(TYPE_VALUE),raw,x8==TYPE_PASSED?TYPE_OUT:0);
 }
+#endif
 
 /* ---- record 2: playback label (BL -> BL) ---- */
 u64 g4_play_label(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7) {
@@ -309,6 +418,20 @@ u64 g4_play_label(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7) {
     if(p&&z63g_phase(p,G4)) {
         u32 s=z63g_state(p,Z63_STATE_G4)[0];
         u32 g=s&3u;
+#ifdef Z63_PRRAW
+        const char *from=play_labels[0],*to=play_labels[g];
+        if(s&RAW_SEEN) {from=raw_labels[0];to=raw_labels[1];g&=1u;}
+        if((s&PLAY_VALID)&&g&&a1) {
+            volatile u8 *b=(volatile u8 *)(uintptr_t)a1;
+            u32 diff=0;
+            #pragma clang loop unroll(full)
+            for(u32 i=0;i<14u;i++)diff|=(u32)b[i]^(u8)from[i];
+            if(!diff) {
+                #pragma clang loop unroll(full)
+                for(u32 i=0;i<14u;i++)b[i]=(u8)to[i];
+            }
+        }
+#else
         if((s&PLAY_VALID)&&g&&a1) {
             volatile u8 *b=(volatile u8 *)(uintptr_t)a1;
             u32 diff=0;
@@ -319,6 +442,7 @@ u64 g4_play_label(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7) {
                 for(u32 i=0;i<14u;i++)b[i]=(u8)play_labels[g][i];
             }
         }
+#endif
     }
     return stock_play_text(a0,a1,a2,a3,a4,a5,a6,a7);
 }
@@ -326,9 +450,26 @@ u64 g4_play_label(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7) {
 /* ---- record 4: MOV sample description (BL -> BL, stack copy) ---- */
 u64 g4_template_call(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7) {
     u64 p=z63g_page();
+#ifdef Z63_PRRAW
+    u32 raw=a1==RAW_TEMPLATE;
+    if(!p||(a1!=TEMPLATE&&!raw)||(u32)a2!=TEMPLATE_LEN||!z63g_act_enter(p,G4))
+        return stock_template(a0,a1,a2,a3,a4,a5,a6,a7);
+    u32 g=z63g_hold_last(p,HOLD,held_grade(p));
+    if(raw) {
+        z63g_act_leave(p,G4);
+        u64 r=stock_template(a0,a1,a2,a3,a4,a5,a6,a7);
+        if(prraw_normal(g)&&a0) {
+            stock_template(a0+7u,(u64)(uintptr_t)&raw_edit[0],1u,a3,a4,a5,a6,a7);
+            stock_template(a0+50u,(u64)(uintptr_t)&raw_edit[1],20u,a3,a4,a5,a6,a7);
+        }
+        return r;
+    }
+    g=GRADE(g);
+#else
     if(!p||a1!=TEMPLATE||(u32)a2!=TEMPLATE_LEN||!z63g_act_enter(p,G4))
         return stock_template(a0,a1,a2,a3,a4,a5,a6,a7);
     u32 g=z63g_hold_last(p,HOLD,held_grade(p));       /* The grade the recording started with */
+#endif
     u16 copy[48];
     if(g>=1&&g<=3) {
         const volatile u16 *t=(const volatile u16 *)(uintptr_t)TEMPLATE;
@@ -348,11 +489,20 @@ u64 g4_template_call(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7) {
 /* ---- record 5: shooting-menu codec label (BL -> BL) ---- */
 u64 g4_shoot_label(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7) {
     u64 p=z63g_page();
+#ifdef Z63_PRRAW
+    if(p&&(a1==SHOOT_LABEL||a1==RAW_SHOOT_LABEL)&&z63g_act_enter(p,G4)) {
+        u32 g=held_grade(p);
+        if(a1==RAW_SHOOT_LABEL) {if(prraw_normal(g))a1=(u64)(uintptr_t)raw_labels[1];}
+        else if((g=GRADE(g))>=1&&g<=3)a1=(u64)(uintptr_t)shoot_labels[g];
+        z63g_act_leave(p,G4);
+    }
+#else
     if(p&&a1==SHOOT_LABEL&&z63g_act_enter(p,G4)) {
         u32 g=held_grade(p);
         if(g>=1&&g<=3)a1=(u64)(uintptr_t)shoot_labels[g];
         z63g_act_leave(p,G4);
     }
+#endif
     return stock_shoot_label(a0,a1,a2,a3,a4,a5,a6,a7);
 }
 
@@ -362,7 +512,7 @@ u32 z63h_prores_copy_g4(u64 page,u32 phase,void *request,void *out,u32 applied) 
     (void)phase;(void)request;
     volatile u64 *row=(volatile u64 *)out;        /* x1: the 24-byte row the stock copy wrote */
     if(!row||!z63g_act_enter(page,G4))return applied;
-    u32 g=held_grade(page);
+    u32 g=GRADE(held_grade(page));
     if(g>=1&&g<=3) {
         u64 r0=row[0],r1=row[1],r2=row[2];
         const volatile u64 *t=(const volatile u64 *)(uintptr_t)RATE_TABLE;
@@ -387,7 +537,7 @@ u32 z63h_nctg_class_g4(u64 page,u32 phase,void *request,void *out,u32 result) {
     volatile u8 *o=(volatile u8 *)out;
     if(result!=1||!q||!o||q[0xec]||b32(q+0x20)!=4u||b32(o+0xa8)!=0)return result;
     if(!z63g_act_enter(page,G4))return result;
-    if(z63g_hold_last(page,HOLD,held_grade(page))==0) {o[0xa8]=1;o[0xa9]=0;o[0xaa]=0;o[0xab]=0;}
+    if(GRADE(z63g_hold_last(page,HOLD,held_grade(page)))==0) {o[0xa8]=1;o[0xa9]=0;o[0xaa]=0;o[0xab]=0;}
     z63g_act_leave(page,G4);
     return result;
 }
@@ -424,7 +574,7 @@ static u32 g4_cas64(u64 a,u64 old,u64 next) {
 }
 u32 z63p_g4(u64 page,u32 word) {
     (void)page;
-    u32 g=prores_field(word);
+    u32 g=GRADE(prores_field(word));
     const volatile u64 *row=(const volatile u64 *)(uintptr_t)GLOBAL_ROW;
     const volatile u64 *t=(const volatile u64 *)(uintptr_t)RATE_TABLE;
     u64 r0=row[0],r1=row[1],r2=row[2],from=0,want=0;

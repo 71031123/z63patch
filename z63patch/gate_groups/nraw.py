@@ -46,13 +46,13 @@ Movie-view publication: movie_publish=True with two mechanisms.
    index back to High/Normal. No constant-address read of the global row's bits/s was found in
    MAIN (its consumers read +0..+0xC only), so the row alignment is consistency, not a known
    consumer."""
-from . import Group, Code, Shared, bl_word
+from . import Group, Code, Shared, bl_word, TARGET
 
 STAGES = {'s7-nraw': ('marker', 'nraw')}
 
-MENU_TEXT = 0x40596350
+MENU_TEXT = 0x405961EC if TARGET == 'c200' else 0x40596350
 MENU_TEXT_OLD = bl_word(MENU_TEXT, 0x404066C8)      # bl 0x404066C8 TEXT_STORE(text, slot 0x4C, 4)
-MENU_VALUE = 0x40596308
+MENU_VALUE = 0x405961A4 if TARGET == 'c200' else 0x40596308
 MENU_VALUE_OLD = bl_word(MENU_VALUE, 0x403FFCD0)    # bl 0x403FFCD0 SETTING_GET(0x05000F55)
 
 GROUP = Group(
@@ -77,3 +77,6 @@ GROUP = Group(
     publish=True,              # z63p_g6: global row and TENC index in line with a newly published tier
     replay_tests=('tests/test_arm_time_s7_nraw.py', 'tests/test_arm_time_s7_movie_publish.py'),
     movie_publish=True)
+
+from . import all2_variant as _all2_variant   # noqa: E402
+VARIANTS = (_all2_variant(GROUP),)

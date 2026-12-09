@@ -25,7 +25,11 @@
  * composed contributor, in order. */
 #include "video_refresh.h"
 /* The stock refresh, through the core's veneer shape (Z63_STOCK, defined in gate.c). */
+#ifdef Z63_TARGET_C200
+__asm__("Z63_STOCK stock_video_refresh,0x5fdc,0x4059\n");
+#else
 __asm__("Z63_STOCK stock_video_refresh,0x6140,0x4059\n");
+#endif
 #define Z63_VR_DECLARE(g,hook) void hook(u64 page,u32 phase,void *window);
 Z63_SITE_VIDEO_REFRESH_AFTER(Z63_VR_DECLARE)
 u64 z63_site_video_refresh(void *window) {

@@ -79,10 +79,31 @@ typedef uint8_t u8;typedef uint32_t u32;typedef uint64_t u64;
 
 #define G9 9u
 #define G8 8u
+#ifdef Z63_TARGET_C200
+#define VA_IX       0xa02fa0f9eull
+#define VA_CB_WORD  0xa02fa0fa0ull
+#define VA_MODES    0xa02fa1154ull   /* u32[2]: cached mode words of the last upload (+0, +4) */
+#define VA_PAIR     0xa02fa115cull   /* u8: cached pair byte P0 (+1 is P1) */
+#define VA_A_ON     0xa02fa1137ull   /* u8: A works only when 1 */
+#define VA_A_STATE  0xa02fa0e40ull   /* u32: A works only in states 3, 5, 6, 7 */
+#define VA_A_READY  0xa02fa1aa8ull   /* u32: A queues the request unless 3 (or bit 0 of w1) */
+#else
 #define VA_IX       0xa02fa4f9eull   /* current index (byte) */
 #define VA_CB_WORD  0xa02fa4fa0ull   /* aligned word holding the cached index CB as byte 1 */
+#define VA_MODES    0xa02fa5154ull   /* u32[2]: cached mode words of the last upload (+0, +4) */
+#define VA_PAIR     0xa02fa515cull   /* u8: cached pair byte P0 (+1 is P1) */
+#define VA_A_ON     0xa02fa5137ull   /* u8: A works only when 1 */
+#define VA_A_STATE  0xa02fa4e40ull   /* u32: A works only in states 3, 5, 6, 7 */
+#define VA_A_READY  0xa02fa5aa8ull   /* u32: A queues the request unless 3 (or bit 0 of w1) */
+#endif
+#define VA_HW       1u               /* state byte: type of the last mode-1 select (0 stock) */
+#define VA_IN       4u               /* state word: wrappers between their CB step and their mark */
 #define VA_VARIANT  0xa028104d0ull   /* display variant: 0 rear monitor, 1 viewfinder */
+#ifdef Z63_TARGET_C200
+#define PB_INFO     0xa03435ca0ull   /* GUI playback info (C2.00) */
+#else
 #define PB_INFO     0xa03439ca0ull   /* GUI playback info (0x40410704 returns it) */
+#endif
 #define PB_TONE     0x1cd0u          /* u32; 2 = N-Log (0x4067CA7C) */
 #define PB_NAME     0x5d4u           /* picture-control name, first 8 bytes compared */
 #define NAME_SLOG3_LO 0x4f4c2d53u    /* "S-LO" */
@@ -198,8 +219,29 @@ u64 z63_g9_table(void) {
     u64 p=z63g_page();
     if(!p||!z63g_act_enter(p,G9))return 0;
     u32 t=va_effective(p);
+    volatile u8 *h=z63g_state(p,Z63_STATE_G9)+VA_HW;
+    if(*h!=t)*h=(u8)t;
     z63g_act_leave(p,G9);
     return t?(u64)(uintptr_t)&z63_g9_va_tables.pointers[4u*(t-1u)]:0;
+}
+
+/* Mode 1 (the selects the adapters replace): second mode word 1, first not 2 or 3, P0 0. */
+static inline u32 mode1(u32 m0,u32 m1,u32 p0){return m1==1u&&(m0&~1u)!=2u&&!p0;}
+/* The cached mode words with the cached P0: the last upload took the mode-1 selects. */
+static inline u32 cached_mode1(void) {
+    return mode1(z63g_ld32(VA_MODES),z63g_ld32(VA_MODES+4),ld8(VA_PAIR));
+}
+/* The request x0 of cache A (b = 0) or B (b = 1) with w1: 0 when stock returns, or queues it,
+ * before its upload test (A), 1 when it reaches the test, 2 when it reaches it in mode 1. */
+static u32 request(u32 b,u64 x0,u64 w1) {
+    if(!b) {
+        u32 s=z63g_ld32(VA_A_STATE);
+        if(ld8(VA_A_ON)!=1u||s>7u||!((0xe8u>>s)&1u)||!x0)return 0;
+        if(z63g_ld32(VA_A_READY)!=3u&&!(w1&1u))return 0;
+        return 1u+mode1(z63g_ld32(x0+0xc),z63g_ld32(x0+0xb0),ld8(x0+0xfd));
+    }
+    if(!x0)return 1u+cached_mode1();
+    return 1u+mode1(z63g_ld32(x0+4),z63g_ld32(x0+0xa8),ld8(x0+0xf5));
 }
 
 /* Move CB (byte 1 of the word at VA_CB_WORD) from `from` to `to` by one bounded CAS of the
@@ -210,20 +252,33 @@ static u32 cb_move(u32 from,u32 to) {
     return z63g_cas32(VA_CB_WORD,v,(v&~0xff00u)|(to<<8));
 }
 
+/* The inside count (state word +4), changed only by the gate's bounded exclusive helpers. */
+static inline volatile u32 *inside(u64 p){return (volatile u32 *)(uintptr_t)(p+Z63_STATE_G9+VA_IN);}
+
 static inline __attribute__((always_inline)) u64 cache(u32 b,u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7) {
     u64 p=z63g_page();
-    if(!p||!z63g_phase(p,G9)||ld8(VA_IX)>1u||!z63g_act_enter(p,G9))
+    u32 rq=0,cb=0;
+    if(p&&z63g_phase(p,G9)&&ld8(VA_IX)<=1u&&(rq=request(b,a0,a1))!=0u) {
+        cb=(z63g_ld32(VA_CB_WORD)>>8)&0xffu;
+        if(rq<2u&&!cached_mode1()&&cb!=0x81u&&cb!=0x82u)rq=0;   /* no mode-1 tables involved */
+    }
+    if(!rq||!z63g_act_enter(p,G9))
         return b?stock_cache_b(a0,a1,a2,a3,a4,a5,a6,a7):stock_cache_a(a0,a1,a2,a3,a4,a5,a6,a7);
-    u32 t=va_effective(p),ok=0,ix=0;
-    if(t) {
-        ix=ld8(VA_IX);
-        u32 cb=(z63g_ld32(VA_CB_WORD)>>8)&0xffu;
-        if(cb==(0x80u|t))ok=cb_move(cb,ix);           /* patch T in the hardware: stock may skip */
-        else if(cb==ix)ok=cb_move(ix,0xffu);           /* stock tables in the hardware: force */
-        else ok=1;                                     /* already a mismatch for stock */
+    if(z63g_inc8(inside(p))) {                                     /* not counted: no CB work; H repairs later */
+        u64 r=b?stock_cache_b(a0,a1,a2,a3,a4,a5,a6,a7):stock_cache_a(a0,a1,a2,a3,a4,a5,a6,a7);
+        z63g_act_leave(p,G9);
+        return r;
+    }
+    u32 t=va_effective(p),ix=ld8(VA_IX);
+    volatile u8 *h=z63g_state(p,Z63_STATE_G9)+VA_HW;
+    if(ix<=1u) {
+        if(t&&cb==(0x80u|t))cb_move(cb,ix);                       /* patch T in the hardware: stock may skip */
+        else if(cb==ix&&cached_mode1()&&*h!=t)cb_move(ix,0xffu);  /* wrong mode-1 tables: force */
     }
     u64 r=b?stock_cache_b(a0,a1,a2,a3,a4,a5,a6,a7):stock_cache_a(a0,a1,a2,a3,a4,a5,a6,a7);
-    if(ok&&ld8(VA_IX)==ix)cb_move(ix,0x80u|t);        /* uploaded (or a valid skip): mark patch T */
+    u32 d=z63g_dec64(inside(p));
+    if(!d&&t&&ix<=1u&&ld8(VA_IX)==ix&&cached_mode1()&&*h==t&&!*inside(p))
+        cb_move(ix,0x80u|t);                                       /* the last one out marks patch T */
     z63g_act_leave(p,G9);
     return r;
 }

@@ -61,22 +61,30 @@ Written separately from z63patch/arm_time.py and imports nothing from it. It che
 """
 import hashlib
 import json
+import os
 import struct
 import zlib
 from pathlib import Path
 
 ROOT=Path(__file__).resolve().parents[1]
+TARGET=os.environ.get('Z63_TARGET','c201')
 BASE=0x40160000
-DATA_OFFSET,DATA_VA,DATA_BYTES=0x5095000,0xA02808000,0x3D9028
-STOCK_SHA256='236bbd874e0942fd91fb54a99af456f4ebcc0fd966af930753c43efd1839fe87'
+if TARGET=='c200':
+    DATA_OFFSET,DATA_VA,DATA_BYTES=0x5099000,0xA02808000,0x3D5021
+    STOCK_SHA256='17839bc16165b28e2043cee5ddd50cfd64020688118530b78fd146ddaa68059e'
+    DETECTOR=0xA03059AA5
+    CODE_SITE=0x405963C8
+else:
+    DATA_OFFSET,DATA_VA,DATA_BYTES=0x5095000,0xA02808000,0x3D9028
+    STOCK_SHA256='236bbd874e0942fd91fb54a99af456f4ebcc0fd966af930753c43efd1839fe87'
+    DETECTOR=0xA0305DAA5
+    CODE_SITE=0x4059652C
 LO,HDR,HI=0x401A0000,0x401FFF00,0x40200000
 GUARD,GUARD_END=0x40194F00,0x40194F70
 HOOK,POLL=0x4032768C,0x403277C0
 TABLE=0x401FFE00
 POINTER=0xA028F5600
-DETECTOR=0xA0305DAA5
 STAGES=('s1','s2','s3','s4','s5','s5m','s6')
-CODE_SITE=0x4059652C   # S4: bl TEXT_BIND (0x4040A1AC) in the video menu refresh
 # Absolute code addresses S3 may build (functions it calls, words it reads or writes).
 S3_ALLOWED_CODE={CODE_SITE:'S4 code site',POLL:'original card poll',HOOK:'entry hook site',GUARD:'guard',0x40194FF0:'anchor',
     LO:'patch range start',HDR:'header',TABLE:'install table',0x40596140:'stock video refresh',
@@ -99,20 +107,28 @@ S5_TEXT=((0x40200000,0x4090EBE8),(0x40C00000,0x416692F8))   # W1, W2: text copie
 S5_DENY=((0x40CA8000,0x40CA9000,'protected range'),
          (0x41189C00,0x41189E00,'protected range'))
 # Class S: stock functions whose every caller may be re-sited to a thunk.
-S5_SITE_TARGETS={0x40E80C74:'pipeline drain',0x40E7FD08:'pipeline configure'}
+S5_SITE_TARGETS=({0x40E80C5C:'pipeline drain',0x40E7FCF0:'pipeline configure'}
+                 if TARGET=='c200' else {0x40E80C74:'pipeline drain',0x40E7FD08:'pipeline configure'})
 # Class R: dispatcher callback words (object + 0x48) that may be swapped.
-S5_CALLBACK_WORDS={0xA048BAFE0:'capture dispatcher callback',0xA03324BB0:'movie dispatcher callback'}
+S5_CALLBACK_WORDS=({0xA048B6BA0:'capture dispatcher callback',0xA03320BB0:'movie dispatcher callback'}
+                   if TARGET=='c200' else {0xA048BAFE0:'capture dispatcher callback',0xA03324BB0:'movie dispatcher callback'})
 # The only stock functions S5 may call. New against S3: the stock heap (allocate, its lock's
 # try and release entries) and the four functions the thunks stand in front of. The menu
 # calls of the S3/S4 trial marker are not allowed here.
-S5_CALLS={POLL:'original card poll',0x402E3674:'FS_OPEN',0x402E3774:'FS_READ',0x402E36D4:'FS_CLOSE',
+S5_CALLS=({POLL:'original card poll',0x402E3674:'FS_OPEN',0x402E3774:'FS_READ',0x402E36D4:'FS_CLOSE',
+    0x40170D08:'HEAP_ALLOC (heap 0xA04EE29E0)',0x40172F0C:'heap lock, try',0x40172F10:'heap lock, release',
+    0x40755784:'stock capture dispatch',0x40D22760:'stock movie dispatch',
+    0x40E80C5C:'stock pipeline drain',0x40E7FCF0:'stock pipeline configure'}
+    if TARGET=='c200' else
+    {POLL:'original card poll',0x402E3674:'FS_OPEN',0x402E3774:'FS_READ',0x402E36D4:'FS_CLOSE',
     0x40170D08:'HEAP_ALLOC (heap 0xA04EE71E0)',0x40172F0C:'heap lock, try',0x40172F10:'heap lock, release',
     0x40755A54:'stock capture dispatch',0x40D22770:'stock movie dispatch',
-    0x40E80C74:'stock pipeline drain',0x40E7FD08:'stock pipeline configure'}
+    0x40E80C74:'stock pipeline drain',0x40E7FD08:'stock pipeline configure'})
 S5_ALLOWED_CODE={**S5_CALLS,HOOK:'entry hook site',GUARD:'guard',0x40194FF0:'anchor',LO:'patch range start',
     HDR:'header',S5_TABLE:'install table',0x40200000:'copied text start',0x41800000:'copied text end'}
 # S5M: the marker group (S3's menu calls, for z63_marker_refresh only) and the allowed masks.
-S5M_CALLS={**S5_CALLS,0x40596140:'stock video refresh',0x4052C900:'ROW_VALUE',0x404066C8:'TEXT_STORE',0x4040A1AC:'TEXT_BIND'}
+S5M_CALLS=({**S5_CALLS,0x40595FDC:'stock video refresh',0x4052C7A0:'ROW_VALUE',0x404066C8:'TEXT_STORE',0x4040A1AC:'TEXT_BIND'}
+           if TARGET=='c200' else {**S5_CALLS,0x40596140:'stock video refresh',0x4052C900:'ROW_VALUE',0x404066C8:'TEXT_STORE',0x4040A1AC:'TEXT_BIND'})
 S5M_ALLOWED_CODE={**S5_ALLOWED_CODE,**S5M_CALLS}
 MARKER_GROUP=1
 GROUP_MASKS={'s5':1,'s5m':3,'s6':3}       # the build's groups; an arm file may select 1, or 3 (S5M)
@@ -161,10 +177,11 @@ def sx(v,bits):return v-(1<<bits) if v&(1<<(bits-1)) else v
 
 def expected_guard(entry,build_id):
     """Rebuilt from fixed reviewed words; only the two literals and the entry branch vary."""
-    fixed=('d29b54b0 f2a060b0 f2c00150 39400211 7100063f 54000221 f0000350 f9478211 '
+    dlo,dmid,dhi=DETECTOR&0xFFFF,(DETECTOR>>16)&0xFFFF,(DETECTOR>>32)&0xFFFF
+    fixed=('39400211 7100063f 54000221 f0000350 f9478211 '
            '58000210 eb11021f 54000181 f0000350 f9478611 580001b0 eb11021f 540000e1 '
            'd53be030 d53be011 d37cee31 eb11021f 54000043').split()
-    words=[int(x,16) for x in fixed]
+    words=[0xD2800000|(dlo<<5)|16,0xF2A00000|(dmid<<5)|16,0xF2C00000|(dhi<<5)|16]+[int(x,16) for x in fixed]
     at=GUARD+4*len(words)
     words.append(0x14000000|(((entry-at)>>2)&0x3FFFFFF))       # b z63_entry
     words.append(0x14000000|(((POLL-(at+4))>>2)&0x3FFFFFF))     # b original poll
@@ -175,10 +192,12 @@ def expected_guard(entry,build_id):
 
 def expected_guard_v2(entry,build_id):
     """Guard version 2 (s7 family): words 16-20 (the 16 s counter test) become the update
-    client test movz/movk/movk x16 = 0xA04073C70, ldr x17,[x16], cbnz x17,<stock poll branch>.
+    client test movz/movk/movk x16 = UPDATE_CLIENT, ldr x17,[x16], cbnz x17,<stock poll branch>.
     Rebuilt from fixed reviewed words."""
     g=bytearray(expected_guard(entry,build_id))
-    for k,w in enumerate((0xD2878E10,0xF2A080F0,0xF2C00150,0xF9400211,0xB5000051)):
+    uc=0xA0406FC60 if TARGET=='c200' else 0xA04073C70
+    ulo,umid,uhi=uc&0xFFFF,(uc>>16)&0xFFFF,(uc>>32)&0xFFFF
+    for k,w in enumerate((0xD2800000|(ulo<<5)|16,0xF2A00000|(umid<<5)|16,0xF2C00000|(uhi<<5)|16,0xF9400211,0xB5000051)):
         struct.pack_into('<I',g,4*(16+k),w)
     return bytes(g)
 

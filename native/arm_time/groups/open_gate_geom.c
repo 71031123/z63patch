@@ -43,6 +43,13 @@ u64 stock_og_leaf_ee00(u64,u64,u64,u64,u64,u64,u64,u64);   /* 0x4105EE00 size cl
 u64 stock_og_classify(u64,u64,u64,u64,u64,u64,u64,u64);    /* 0x41175E5C sensor-mode classifier */
 u64 stock_og_dims(u64,u64,u64,u64,u64,u64,u64,u64);        /* 0x4105B32C dims query (plan call, then width/rows out) */
 u64 stock_og_memcpy(u64,u64,u64,u64,u64,u64,u64,u64);      /* 0x4163B5C0 memcpy */
+#ifdef Z63_TARGET_C200
+u64 stock_og_yuvcmp(u64,u64,u64,u64,u64,u64,u64,u64);      /* 0x40C71E68 YUVCMP main-surface config */
+u64 stock_og_poster(u64,u64,u64,u64,u64,u64,u64,u64);      /* 0x40CC493C MOV poster-frame YUVCMP setup */
+u64 stock_og_hv_resv(u64,u64,u64,u64,u64,u64,u64,u64);     /* 0x410465B0 TENC pool 0x50 reservation */
+u64 stock_og_pool_destroy(u64,u64,u64,u64,u64,u64,u64,u64);/* 0x40CDC2C4 media pool destroy */
+u64 stock_og_pool_init(u64,u64,u64,u64,u64,u64,u64,u64);   /* 0x40CDC0CC media pool init */
+#endif
 
 #define OG_LOAD_P \
     "  movz x16,#0xae20\n" \
@@ -110,6 +117,12 @@ OG_LOAD_P
 "og_set 20, 0xd68, 0xfc8, 6\n"                     /*   size readout rows (plan 5 branch) */
 "og_set 13, 0xd4a, 0xfc0, 6\n"                     /*   size active rows (plan 5 branch) */
 "og_tail_end g10_t_da18, stock_og_sz_e184\n"
+#ifdef Z63_TARGET_C200
+"og_tail_begin g10_t_daa0\n"                       /* C2.00: b 0x4105DCB4 after 4K FX oversampled 0x4105DA90..0x4105DA9C */
+"og_set 20, 0xd68, 0xfc8, 2\n"                     /*   H.265 4K 3:2 readout rows 3432 -> 4040 */
+"og_set 13, 0xca8, 0xf00, 2\n"                     /*   H.265 4K 3:2 oversampled active rows 3240 -> 3840 */
+"og_tail_end g10_t_daa0, stock_og_sz_dcb4\n"
+#endif
 );
 
 /* Value sites: STOCK in PASS; OPEN when the plan kind (og_plan_kind: the latch) is SIZE (0:
@@ -142,8 +155,13 @@ static u32 og_apart(u64 in,u64 out){return in&&out&&(out+4u<=in||out>=in+0x30u);
  * post-fixes of that record on exactly those paths. The plan latch in state follows. */
 #define OG_REC6 0xa0298eca0ull
 #define OG_REC4 0xa0298eebcull
+#ifdef Z63_TARGET_C200
+#define OG_BLOCK_STOCK 0xa02bc3400ull
+#define OG_BLOCK_OPEN  0xa02bc33e0ull
+#else
 #define OG_BLOCK_STOCK 0xa02bc8090ull
 #define OG_BLOCK_OPEN 0xa02bc8070ull
+#endif
 static u32 og_plan_path(u64 spec) {
     if(!spec)return 0;
     u32 t=in32(spec,0),area=in32(spec,4);
@@ -201,9 +219,23 @@ static u32 og_plan_selects(u64 spec,u32 flags) {
  *  - Everything runs inside an ACT hold (index OG_FIX_ACT; the break callback and the restore pass
  *    wait for every ACT count 0, and the hold re-reads the phase after its increment). */
 static u32 og_plan_slots(u32 k) {
-    if(z63g_ld32(OG_SLOT_FILE_TYPE)!=6u||z63g_ld32(Z63_SLOT_KEY_0F4E)!=k)return 0;
-    u32 rate=z63g_ld32(Z63_SLOT_KEY_0F50);
-    return rate>=6u&&rate<=8u;
+    u32 ft=z63g_ld32(OG_SLOT_FILE_TYPE);
+    if(ft==6u) {
+        if(z63g_ld32(Z63_SLOT_KEY_0F4E)!=k)return 0;
+        u32 rate=z63g_ld32(Z63_SLOT_KEY_0F50);
+        return rate>=4u&&rate<=8u;
+    }
+#ifdef Z63_TARGET_C200
+    if(k==2u&&ft==3u) {
+        u32 rate=z63g_ld32(Z63_SLOT_KEY_0F42);
+        return z63g_ld32(Z63_SLOT_KEY_0F41)==2u&&rate>=4u&&rate<=8u;
+    }
+    if(k==2u&&ft==2u) {
+        u32 rate=z63g_ld32(Z63_SLOT_KEY_0F40);
+        return z63g_ld32(Z63_SLOT_KEY_0F3F)==2u&&rate>=4u&&rate<=8u;
+    }
+#endif
+    return 0;
 }
 #define OG_FIX_ACT 3u
 static u32 og_fix_enter(u64 p) {
@@ -237,7 +269,11 @@ static void og_rec6_rows(u32 v) {
     *(volatile u16 *)(uintptr_t)(OG_REC6+0x1f4)=(u16)v;
 }
 static u32 og_snap(u64 p){return z63g_acq32((u64)(uintptr_t)og_st(p));}
+#ifdef Z63_TARGET_C200
+static u32 og_snap_kind(u32 s){u32 k=(s>>8)&0xffu;return k==6u||k==4u||k==2u?k:0u;}
+#else
 static u32 og_snap_kind(u32 s){u32 k=(s>>8)&0xffu;return k==6u||k==4u?k:0u;}
+#endif
 static u32 og_hold(u32 s){return z63g_ld32(OG_MOVIE_WORD)==1u||((s>>24)&0xffu&&og_running_movie());}
 u64 g10_plan(OG_ARGS) {
     u64 p=z63g_page(),spec=a2;
@@ -250,15 +286,6 @@ u64 g10_plan(OG_ARGS) {
         /* No hold: readers are stock. A photo plan (no open-gate path) turns the plan mode off and
          * the tables to stock (state first, then tables). An open-gate path without hold: nothing. */
         if(!path) {
-            /* Leaving a movie plan (plan mode was on): the latch goes with it, as in g10_replan's
-             * lowering form (mode and latch first, a barrier, then the tables). In the emulator,
-             * a card pull, then the no-card menu close: this branch cleared the plan mode
-             * and the tables but kept latch 6; the applier then refused (plan mode already 0), and at
-             * card-in the readiness word came back to 1, which is a hold on the stale latch: a
-             * per-frame call re-applied tables and record with no stock re-plan. With the latch at 0
-             * open gate comes back only through g10_replan (a real re-plan) or, in photo view, the
-             * pre-set z63p_g10 (plan mode off) followed by the movie re-plan. A latch set by
-             * z63p_g10 in photo view (plan mode off) is left. */
             u32 left=(snap>>24)&0xffu;
             if(left)og_latch(p,0,0);
             else og_mode(p,0);
@@ -269,6 +296,18 @@ u64 g10_plan(OG_ARGS) {
         og_fix_leave(p);
         return result;
     }
+#ifdef Z63_TARGET_C200
+    u32 need_path=on==2u?6u:on;
+    if(!on||path!=need_path||!og_plan_slots(on)) {og_fix_leave(p);return result;}
+    og_sync(p,on);
+    u32 applied=0;
+    if(on==6u||on==2u) {
+        if(result==OG_REC6&&og_ld16(OG_REC6+6)==6064u&&og_row_mixed(OG_REC6+2)&&og_row_mixed(OG_REC6+0x19e)&&
+           og_row_mixed(OG_REC6+0x1f4)&&og_block_mixed(OG_REC6+0x202)) {
+            og_rec6_rows(4040);og_put_block(OG_REC6+0x202,OG_BLOCK_OPEN);applied=6;
+        }
+    } else if(result==OG_REC4&&og_block_mixed(OG_REC4+0x202)) {og_put_block(OG_REC4+0x202,OG_BLOCK_OPEN);applied=4;}
+#else
     if(!on||path!=on||!og_plan_slots(on)) {og_fix_leave(p);return result;}   /* not this latch's plan: left */
     og_sync(p,on);                                       /* tables to the latch first (FOREIGN: reported in +2, g10_replan lowers) */
     u32 applied=0;
@@ -278,6 +317,7 @@ u64 g10_plan(OG_ARGS) {
             og_rec6_rows(4040);og_put_block(OG_REC6+0x202,OG_BLOCK_OPEN);applied=6;
         }
     } else if(result==OG_REC4&&og_block_mixed(OG_REC4+0x202)) {og_put_block(OG_REC4+0x202,OG_BLOCK_OPEN);applied=4;}
+#endif
     if(!applied)og_put8(p,OG_PLAN_MARK,0x80u|on);       /* a foreign record: lowered at the next re-plan */
     else if(!((snap>>24)&0xffu))z63g_cas32((u64)(uintptr_t)og_st(p),snap,snap|0x01000000u);   /* plan mode on, only over the snapshot */
     z63g_dmb();
@@ -330,19 +370,33 @@ u64 g10_dims(OG_ARGS) {
     u64 result=stock_og_dims(OG_PASS);
     if(path!=6u||!(u32)result||!out||!og_fix_enter(p))return result;
     u32 s;
+#ifdef Z63_TARGET_C200
+    u32 hk=og_hold_kind(p,&s);
+    if((hk==6u||hk==2u)&&og_ld16(out)==6064u&&og_ld16(out+2)==3432u)*(volatile u16 *)(uintptr_t)(out+2)=4040;
+#else
     if(og_hold_kind(p,&s)==6u&&og_ld16(out)==6064u&&og_ld16(out+2)==3432u)*(volatile u16 *)(uintptr_t)(out+2)=4040;
+#endif
     og_fix_leave(p);
     return result;
 }
+#ifdef Z63_TARGET_C200
+#define OG_SENS_COPY1 0xa04af8600ull
+#define OG_SENS_COPY2 0xa04af861cull
+#else
 #define OG_SENS_COPY1 0xa04afca40ull
 #define OG_SENS_COPY2 0xa04afca5cull
+#endif
 u64 g10_sens(OG_ARGS) {
     u64 p=z63g_page(),dst=a0,src=a1;
     u32 ph=p?z63g_phase(p,G10):0;
     u64 result=stock_og_memcpy(OG_PASS);
     if(!ph||dst!=OG_SENS_COPY2||a2!=0x78u||!og_fix_enter(p))return result;
     u32 s,k=og_hold_kind(p,&s);
+#ifdef Z63_TARGET_C200
+    if((k==6u||k==2u)&&src==OG_REC6+0x19cu) {
+#else
     if(k==6u&&src==OG_REC6+0x19cu) {
+#endif
         if(og_ld16(OG_SENS_COPY1+6)==6064u&&og_row_mixed(OG_SENS_COPY1+2)&&og_row_mixed(OG_SENS_COPY2+2)&&
            og_row_mixed(OG_SENS_COPY2+0x58)&&og_block_mixed(OG_SENS_COPY2+0x66)) {
             *(volatile u16 *)(uintptr_t)(OG_SENS_COPY1+2)=4040;
@@ -405,17 +459,156 @@ static u32 og_ee00_path(u64 in) {
     u32 a=in32(in,0x2c),b=in32(in,0x20),sel;
     if(a)sel=b==2u?7u:b==1u?2u:b;
     else sel=*(volatile const u8 *)(uintptr_t)(in+0x28)?1u:b;
+#ifdef Z63_TARGET_C200
+    return (sel==7u||sel==2u)?sel:0u;
+#else
     return sel==7u;
+#endif
 }
 u64 g10_ee00(OG_ARGS) {
     u64 p=z63g_page(),in=a0,out=a1;
     u32 ph=p?z63g_phase(p,G10):0;
     u64 result=stock_og_leaf_ee00(OG_PASS);
     u32 k=ph?og_post_kind(p):0;
+#ifdef Z63_TARGET_C200
+    if((k!=6u&&k!=2u)||!og_apart(in,out))return result;
+    u32 sel=og_ee00_path(in);
+    if(k==6u&&sel==7u&&og_ld16(out)==6048u&&og_ld16(out+2)==3402u)*(volatile u16 *)(uintptr_t)(out+2)=4032;
+    else if(k==2u&&sel==2u&&og_ld16(out)==5760u&&og_ld16(out+2)==3240u)*(volatile u16 *)(uintptr_t)(out+2)=3840;
+#else
     if(k!=6u||!og_apart(in,out)||!og_ee00_path(in))return result;
     if(og_ld16(out)==6048u&&og_ld16(out+2)==3402u)*(volatile u16 *)(uintptr_t)(out+2)=4032;
+#endif
     return result;
 }
+#ifdef Z63_TARGET_C200
+/* C2.00 size function 0x4105D094 post-fix at BL 0x4105DD90 (memcpy(x19+0x38, sp+0x40, 0xc)):
+ * for H.265 4K 3:2 (k==2), rewrites output height 2160 -> 2560 at rec+2 and rec+42, and active
+ * oversample crop rows (3402->4032, 3240->3840, top 14->4) on the output struct rec = a0 - 0x38. */
+u64 g10_sz_h265_4k(OG_ARGS) {
+    u64 p=z63g_page();
+    u32 ph=p?z63g_phase(p,G10):0;
+    u64 result=stock_og_memcpy(OG_PASS);
+    if(!ph||!a0||(u32)a2!=0xcu||og_post_kind(p)!=2u)return result;
+    u64 rec=a0-0x38u;
+    if(og_ld16(rec)==3840u&&og_ld16(rec+2u)==2160u&&og_ld16(rec+38u)==3840u&&
+       og_ld16(rec+40u)==3840u&&og_ld16(rec+42u)==2160u) {
+        *(volatile u16 *)(uintptr_t)(rec+2u)=2560u;
+        *(volatile u16 *)(uintptr_t)(rec+42u)=2560u;
+        if(og_ld16(rec+12u)==6048u&&og_ld16(rec+14u)==3402u&&
+           og_ld16(rec+16u)==5760u&&og_ld16(rec+18u)==3240u) {
+            *(volatile u16 *)(uintptr_t)(rec+14u)=4032u;
+            *(volatile u16 *)(uintptr_t)(rec+18u)=3840u;
+            if(og_ld16(rec+22u)==14u)*(volatile u16 *)(uintptr_t)(rec+22u)=4u;
+            if(og_ld16(rec+26u)==3402u)*(volatile u16 *)(uintptr_t)(rec+26u)=4032u;
+        }
+    }
+    return result;
+}
+/* C2.00 YUVCMP main/thumb-surface config pre-fix at BL 0x40CC4E60 / 0x40CC56A0 -> 0x40C71E68(ctx, cfg):
+ * 0x40C71E68 derives UV_bytes = Y_bytes >> 1 and UV_height = Y_height >> 1 automatically from
+ * cfg+32/+40 (Y_bytes) and cfg+48 (Y_height); cfg+50/+52 are crop X/Y offsets (0,0).
+ * For H.265 4K 3:2 (k==2), scale BOTH uncompressed Y (strides 5120/3840) AND 50%-compressed Y
+ * (strides 5120/4096) across FUN_40cc53e8 (0x1f2 LV), FUN_40cc4950 (0x1f4/poster), FUN_40cc4950
+ * 0x1f6 split-frame (h==1088, a1+88==1088 -> 1280), and 1/2-scale MOV thumbnail 1920x{1080,1088}. */
+static u32 og_yuv_scale(u64 a1,u32 off_sz,u32 off_s,u32 s10,u32 s8u,u32 s8c,
+                        u32 h0,u32 h1,u32 th_full,u32 th_half) {
+    u32 s=og_ld16(a1+off_s),sz=z63g_ld32(a1+off_sz);
+    if((s==s10||s==s8u)&&(sz==s*h0||sz==s*h1)) {
+        *(volatile u32 *)(uintptr_t)(a1+off_sz)=s*th_full;
+        return 1u;
+    }
+    if((s==s10||s==s8c)&&(sz==s*(h0>>1)||sz==s*(h1>>1))) {
+        *(volatile u32 *)(uintptr_t)(a1+off_sz)=s*th_half;
+        return 1u;
+    }
+    return 0u;
+}
+u64 g10_yuvcmp(OG_ARGS) {
+    u64 p=z63g_page();
+    u32 ph=p?z63g_phase(p,G10):0;
+    if(ph&&a1&&og_post_kind(p)==2u) {
+        u32 w=og_ld16(a1+46u)&0x7fffu,raw_h=og_ld16(a1+48u),h=raw_h&0x3fffu;
+        if(w==3840u&&(h==2160u||h==2176u)) {
+            u32 hit=og_yuv_scale(a1,32u,36u,5120u,3840u,4096u,2160u,2176u,2560u,1280u);
+            hit|=og_yuv_scale(a1,40u,44u,5120u,3840u,4096u,2160u,2176u,2560u,1280u);
+            if(hit)*(volatile u16 *)(uintptr_t)(a1+48u)=(u16)((raw_h&0xc000u)|2560u);
+        } else if(w==3840u&&h==1088u&&(z63g_ld32(a1+88u)&0xffffu)==1088u) {
+            u32 hit=og_yuv_scale(a1,32u,36u,5120u,3840u,4096u,2160u,2176u,2560u,1280u);
+            hit|=og_yuv_scale(a1,40u,44u,5120u,3840u,4096u,2160u,2176u,2560u,1280u);
+            if(hit) {
+                *(volatile u16 *)(uintptr_t)(a1+48u)=(u16)((raw_h&0xc000u)|1280u);
+                *(volatile u32 *)(uintptr_t)(a1+88u)=(z63g_ld32(a1+88u)&0xffff0000u)|1280u;
+            }
+        } else if(w==1920u&&(h==1080u||h==1088u)) {
+            u32 hit=og_yuv_scale(a1,32u,36u,2560u,1920u,2048u,1080u,1088u,1280u,640u);
+            hit|=og_yuv_scale(a1,40u,44u,2560u,1920u,2048u,1080u,1088u,1280u,640u);
+            if(hit)*(volatile u16 *)(uintptr_t)(a1+48u)=(u16)((raw_h&0xc000u)|1280u);
+        }
+    }
+    return stock_og_yuvcmp(OG_PASS);
+}
+/* C2.00 MOV poster-frame YUVCMP setup pre-fix at BL 0x40E5AD44 -> 0x40CC493C(fmt, size_idx, flag, mode):
+ * 0x40E5ACE8 compares height==2160 to choose size_idx=2 (4K); for 3840x2560 it falls through to
+ * default size_idx=3 (FHD), configuring pb0 for 1920x1280 while 0x40E5AD68 copies 40 full-res strips.
+ * Redirect size_idx 3 -> 2 when H.265 4K 3:2 (k==2) and mode==2; g10_yuvcmp then scales 2160->2560. */
+u64 g10_poster(OG_ARGS) {
+    u64 p=z63g_page();
+    u32 ph=p?z63g_phase(p,G10):0;
+    if(ph&&og_post_kind(p)==2u&&a1==3u&&a3==2u)a1=2u;
+    return stock_og_poster(OG_PASS);
+}
+/* C2.00 TENC pool 0x50 reservation pre-fix at BL 0x40E705AC -> 0x410465B0(cfg, count):
+ * (1) Caller hardcodes w1=5; for H.265 4K 3:2 (k==2) with slot=0xC70000, pass w1=4 so
+ *     4 * 0xC70000 = 0x31C0000 <= 0x31C0400 pool.
+ * (2) Switching 16:9 <-> 3:2 while already in Movie mode (mode==2) leaves live pool 0x50 at
+ *     0xA032494A8 initialized with the previous stride; when pool 0x50 has 0 active allocations
+ *     (internal list 0xA0324F2B8 self-linked, outer list count 0xA0324F2F8 == 0, flag == 0),
+ *     destroy and re-init pool 0x50 with the live base and current stride/slots. */
+#define OG_HV_FLAG      0xa0414c5a3ull
+#define OG_HV_MODE      0xa0414c470ull
+#define OG_HV_SLOT_W    0xa02b5aff0ull
+#define OG_POOL50       0xa032494a8ull
+#define OG_POOL50_INUSE (OG_POOL50+0x5e10u)
+#define OG_POOL50_META  (OG_POOL50+0x5e38u)
+#define OG_POOL50_MODE  (OG_POOL50+0x5e3cu)
+#define OG_POOL50_OCNT  (OG_POOL50+0x5e50u)
+#define OG_POOL50_LLOCK (OG_POOL50+0x5ec0u)
+static __attribute__((noinline)) void og_pool50_reinit(u32 k2) {
+    u64 p50=OG_POOL50;
+    u32 want_stride=k2?0x00c70000u:0x009f3400u;
+    u64 base=z63g_ld64(p50);
+    if(base&&!in8(OG_HV_FLAG)&&!in8(p50+0x5ec0u)&&z63g_ld32(OG_HV_MODE)==2u&&
+       z63g_ld32(p50+0x5e3cu)==1u&&z63g_ld32(p50+0xcu)!=want_stride&&
+       z63g_ld64(p50+0x5e10u)==p50+0x5e10u&&z63g_ld32(p50+0x5e50u)==0u) {
+        u32 cfg[8]={
+            z63g_ld32(p50+0x5e38u),
+            k2?0x031c0000u:0x031c0400u,
+            want_stride,
+            k2?4u:5u,
+            (u32)base,(u32)(base>>32),
+            1u,z63g_ld32(p50+0x10u)
+        };
+        if(stock_og_pool_destroy(0x50u,0,0,0,0,0,0,0)&1u) {
+            (void)stock_og_pool_init((u64)(uintptr_t)cfg,0x50u,0,0,0,0,0,0);
+        }
+    }
+}
+u64 g10_hv_resv(OG_ARGS) {
+    u64 p=z63g_page();
+    if(p&&og_act_enter(p)) {
+        if(a0&&(u32)a1==5u&&z63g_ld32(a0+0x39cu)!=5u) {
+            u32 k2=og_post_kind(p)==2u;
+            og_pool50_reinit(k2);
+            if(k2&&z63g_ld32(OG_HV_SLOT_W)==0x00c70000u&&z63g_ld32(OG_POOL50+0xcu)==0x00c70000u)a1=4u;
+        }
+        og_act_leave(p);
+    } else if(a0&&(u32)a1==5u&&z63g_ld32(OG_POOL50+0xcu)==0x00c70000u) {
+        og_pool50_reinit(0u);
+    }
+    return stock_og_hv_resv(OG_PASS);
+}
+#endif
 /* 2.4 classifier 0x41175E5C (old site 0x41175F48 "mov w0,#0xa" -> 8 for either size): the jump
  * table 0xA02BC8FF4 sends type [x0] == 5 to 0x41175EF0, which returns 10 exactly when
  * ([x0+4] - 4) >= 3 unsigned (the only branch to 0x41175F48). 17 BL call sites; the result 10 of
@@ -426,7 +619,11 @@ u64 g10_cls(OG_ARGS) {
     u32 ph=p?z63g_phase(p,G10):0;
     u64 result=stock_og_classify(OG_PASS);
     u32 k=ph?og_post_kind(p):0;
+#ifdef Z63_TARGET_C200
+    if((k!=4u&&k!=6u&&k!=2u)||!in||(u32)result!=10u)return result;
+#else
     if((k!=4u&&k!=6u)||!in||(u32)result!=10u)return result;
+#endif
     if(in32(in,0)!=5u||in32(in,4)-4u<3u)return result;
     return 8u;                      /* as "mov w0,#8": upper half zero */
 }

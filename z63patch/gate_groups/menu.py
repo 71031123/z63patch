@@ -80,34 +80,57 @@ and asset hashes do not depend on where the image was found."""
 import hashlib
 import struct
 
-from . import Group, Code, Data, Value16, Shared, Entry, Asset, Sanitise, SAVE_TERM, VIDEO_MENU_SET, bl_word
+from . import Group, Code, Data, Value16, Shared, Entry, Asset, Sanitise, SAVE_TERM, VIDEO_MENU_SET, bl_word, TARGET
 
-STAGES = {'s7-menu': ('marker', 'menu'), 's7-menu-h265': ('marker', 'menu', 'h265')}
+STAGES = {'s7-menu': ('marker', 'menu'), 's7-menu-h265': ('marker', 'menu', 'h265'),
+          's7-p1': ('marker', 'menu', 'indicators')}
 
-MAIN_SHA256 = '236bbd874e0942fd91fb54a99af456f4ebcc0fd966af930753c43efd1839fe87'
-BASE, DATA_VA, DATA_OFFSET = 0x40160000, 0xA02808000, 0x5095000
+BASE, DATA_VA = 0x40160000, 0xA02808000
 VIDEO_ROWS, VIDEO_EVENTS, VIDEO_COUNT = 0xA028CAE20, 0xA028CAE28, 0xA028CAE30
-ROWS_STOCK, EVENTS_STOCK = 0x43CB3868, 0x43CB4028
 SUB_PAGE = 0xA028CB2C0
-SUB_STOCK = (0x43CB7C58, 0x43CB7D68, 0x43CB7DC0, 2)        # elements, items, events, count
-VIDEO_ENTRY, VIDEO_ENTRY_STOCK = 0xA028F55E0, 0x40595E3C
-SUB_ENTRY, SUB_ENTRY_STOCK = 0xA028F5928, 0x4058FDC0
-OBSERVER = 0x41003A7C
-OBSERVER_OLD = bl_word(OBSERVER, 0x41003538)                  # bl 0x41003538
-ASSET = (0x401A6000, 0x401AA000)
+VIDEO_ENTRY, SUB_ENTRY = 0xA028F55E0, 0xA028F5928
+if TARGET == 'c200':
+    MAIN_SHA256 = '17839bc16165b28e2043cee5ddd50cfd64020688118530b78fd146ddaa68059e'
+    DATA_OFFSET, DATA_BYTES = 0x5099000, 0x3D5021
+    ROWS_STOCK, EVENTS_STOCK = 0x43CB31E8, 0x43CB39A8
+    SUB_STOCK = (0x43CB75D8, 0x43CB76E8, 0x43CB7740, 2)        # elements, items, events, count
+    VIDEO_ENTRY_STOCK, VIDEO_REFRESH_STOCK, SUB_ENTRY_STOCK = 0x40595CD8, 0x40595FDC, 0x4058FC5C
+    OBSERVER, OBSERVER_CALLEE, SAVE_REQUEST = 0x41003984, 0x41003440, 0x41003AC8
+    ROW_VALUE = 0x4052C7A0
+    PEAK_SHOW_SITE, PEAK_SHOW_CALLEE = 0x40516760, 0x40409F74
+    PEAK_ENABLE_SITE, PEAK_ENABLE_CALLEE = 0x4051676C, 0x404057A8
+    SETUP_PAGE, SETUP_ROWS, SETUP_EVENTS, SETUP_COUNT = 0xA028D5590, 0xA028D55A0, 0xA028D55A8, 0xA028D55B0
+    SETUP_ROWS_STOCK, SETUP_EVENTS_STOCK = 0x43E2A070, 0x43E2A908
+    SETUP_ENTRY, SETUP_ENTRY_STOCK = 0xA028F9848, 0x405C17B0
+    SETUP_REFRESH, SETUP_REFRESH_STOCK = 0xA028F9868, 0x405C19C4
+    SETUP_SET = 'setup_menu'
+else:
+    MAIN_SHA256 = '236bbd874e0942fd91fb54a99af456f4ebcc0fd966af930753c43efd1839fe87'
+    DATA_OFFSET, DATA_BYTES = 0x5095000, 0x3D9028
+    ROWS_STOCK, EVENTS_STOCK = 0x43CB3868, 0x43CB4028
+    SUB_STOCK = (0x43CB7C58, 0x43CB7D68, 0x43CB7DC0, 2)        # elements, items, events, count
+    VIDEO_ENTRY_STOCK, VIDEO_REFRESH_STOCK, SUB_ENTRY_STOCK = 0x40595E3C, 0x40596140, 0x4058FDC0
+    OBSERVER, OBSERVER_CALLEE, SAVE_REQUEST = 0x41003A7C, 0x41003538, 0x41003BC0
+    ROW_VALUE = 0x4052C900
+OBSERVER_OLD = bl_word(OBSERVER, OBSERVER_CALLEE)              # bl stock_save_worker
+ASSET = (0x401A6000, 0x401AB000) if TARGET == 'c200' else (0x401A6000, 0x401AA000)
 OPEN_SUBPAGE, OK_EVENT, PARENT_GUARD, GUARD_2AE = 0x119, 691, 0x403C2D14, 0x403C2D0C
 # Item ids G2 puts in rows (checked against every stock row by the tests).
 ITEMS = dict(ITEM_VIDEO=10675, ITEM_OPT_0=11601, ITEM_OPT_1=11603, ITEM_OPT_2=11671, ITEM_OPT_3=11673,
              ITEM_OPT_4=11675, ITEM_RESET=11717, ITEM_DESQ=11677, ITEM_DQ_0=11679, ITEM_DQ_1=11681,
              ITEM_DQ_2=11683, ITEM_DQ_3=11685, ITEM_DQ_4=11719, ITEM_DQ_5=11749, ITEM_DQ_6=11751,
              ITEM_DQ_7=11761, ITEM_LOG=11763, ITEM_LG_0=11605, ITEM_LG_1=11780, ITEM_LG_2=11720)
-TEXT_SLOTS = (252, 253, 254, 255, 256, 257, 258, 259, 260, 261, *range(262, 270), 276, 277, 278, 279, 280, 281)
+if TARGET == 'c200':
+    ITEMS.update(ITEM_PROBE_MENU=0x4DD5, ITEM_PROBE_0=0x4DD6, ITEM_PROBE_1=0x4DD7,
+                 ITEM_PROBE_2=0x4DD8, ITEM_PROBE_3=0x4DD9)
+TEXT_SLOTS = ((240, 241, 242, 243, 244, 245) if TARGET == 'c200' else ()) + (
+    252, 253, 254, 255, 256, 257, 258, 259, 260, 261, *range(262, 270), 276, 277, 278, 279, 280, 281)
 
 
 def off(va):
     if BASE <= va < BASE + DATA_OFFSET:
         return va - BASE
-    if DATA_VA <= va < DATA_VA + 0x3D9028:
+    if DATA_VA <= va < DATA_VA + DATA_BYTES:
         return va - DATA_VA + DATA_OFFSET
     raise ValueError(f'unmapped {va:#x}')
 
@@ -125,7 +148,7 @@ def stock_tables(stock):
           'video page words')
     _need((q(SUB_PAGE + 8), q(SUB_PAGE + 16), q(SUB_PAGE + 24), struct.unpack_from('<H', stock, off(SUB_PAGE + 32))[0]) == SUB_STOCK,
           'sub-page descriptor')
-    _need((q(VIDEO_ENTRY), q(VIDEO_ENTRY + 0x20), q(SUB_ENTRY)) == (VIDEO_ENTRY_STOCK, 0x40596140, SUB_ENTRY_STOCK), 'handler words')
+    _need((q(VIDEO_ENTRY), q(VIDEO_ENTRY + 0x20), q(SUB_ENTRY)) == (VIDEO_ENTRY_STOCK, VIDEO_REFRESH_STOCK, SUB_ENTRY_STOCK), 'handler words')
     _need(struct.unpack_from('<I', stock, off(OBSERVER))[0] == OBSERVER_OLD, 'observer call')
     rows = [struct.unpack_from('<11I', stock, off(ROWS_STOCK + 44 * i)) for i in range(45)]
     events = list(struct.unpack_from('<45Q', stock, off(EVENTS_STOCK)))
@@ -141,14 +164,21 @@ def stock_tables(stock):
     nraw = table(events[9])
     opens = [r for r in nraw if r[3] == OPEN_SUBPAGE]
     _need(opens and all(r[2] in (0, PARENT_GUARD) for r in opens), 'N-RAW row transitions')
-    _need(rows[9][6] == 0x31B5, 'stock row 9 is not the N-RAW quality row')
+    _need(rows[9][6] == (0x31B3 if TARGET == 'c200' else 0x31B5), 'stock row 9 is not the N-RAW quality row')
     elements = [struct.unpack_from('<17I', stock, off(SUB_STOCK[0] + 68 * i)) for i in range(4)]
     _need(sum(1 for e in elements if e[1] == 1) == 1, 'sub-page title element')
     item = struct.unpack_from('<11I', stock, off(SUB_STOCK[1]))
     sub = table(q(SUB_STOCK[2]))
     ok = {r[1] for r in sub if r[0] == OK_EVENT}
     _need(len(ok) == 1 and next(iter(ok)), 'ambiguous OK action')
-    return dict(rows=rows, events=events, nraw=nraw, elements=elements, item=item, sub=sub, ok=next(iter(ok)))
+    out = dict(rows=rows, events=events, nraw=nraw, elements=elements, item=item, sub=sub, ok=next(iter(ok)))
+    if TARGET == 'c200':
+        _need((q(SETUP_ROWS), q(SETUP_EVENTS), struct.unpack_from('<H', stock, off(SETUP_COUNT))[0]) ==
+              (SETUP_ROWS_STOCK, SETUP_EVENTS_STOCK, 50), 'setup page words')
+        _need((q(SETUP_ENTRY), q(SETUP_REFRESH)) == (SETUP_ENTRY_STOCK, SETUP_REFRESH_STOCK), 'setup handler words')
+        out['setup_rows'] = [struct.unpack_from('<11I', stock, off(SETUP_ROWS_STOCK + 44 * i)) for i in range(50)]
+        out['setup_events'] = list(struct.unpack_from('<50Q', stock, off(SETUP_EVENTS_STOCK)))
+    return out
 
 
 def stock_header(stock):
@@ -169,6 +199,9 @@ def stock_header(stock):
     lines.append(f'#define Z63_G2_SUB_OK {ull(t["ok"])}')
     lines.append('#define Z63_G2_ELEMENTS(X) ' + ' '.join(f'X({",".join(u(w) for w in e)})' for e in t['elements']))
     lines.append(f'#define Z63_G2_SUB_ITEM(X,slot,id) X(slot,id,{",".join(u(w) for w in t["item"])})')
+    if TARGET == 'c200':
+        lines.append('#define Z63_G2_SETUP_ROWS(X) ' + ' '.join(f'X({",".join(u(w) for w in r)})' for r in t['setup_rows']))
+        lines.append('#define Z63_G2_SETUP_EVENTS ' + ','.join(ull(e) for e in t['setup_events']))
     return '\n'.join(lines) + '\n'
 
 
@@ -192,16 +225,41 @@ GROUP = Group(
         Code(address=OBSERVER, old=OBSERVER_OLD, symbol='z63_g2_save_result', link=True, cls='S', wrapper='S',
              needs_q=False, stores=True, tx=1,
              purpose='settings worker save call 0x41003A7C: bl 0x41003538 -> bl z63_g2_save_result (records the result of a G2-admitted save)'),
-    ),
+    ) + ((
+        Code(address=PEAK_SHOW_SITE, old=bl_word(PEAK_SHOW_SITE, PEAK_SHOW_CALLEE), symbol='z63_g2_peak_show',
+             link=True, cls='A', wrapper='C', needs_q=True,
+             purpose='C2.00 Focus Peaking menu unlock (show): bl 0x40409F74 -> bl z63_g2_peak_show (w1=1 when G2 LIVE)'),
+        Code(address=PEAK_ENABLE_SITE, old=bl_word(PEAK_ENABLE_SITE, PEAK_ENABLE_CALLEE), symbol='z63_g2_peak_enable',
+             link=True, cls='A', wrapper='C', needs_q=True,
+             purpose='C2.00 Focus Peaking menu unlock (enable): bl 0x404057A8 -> bl z63_g2_peak_enable (w1=1 when G2 LIVE)'),
+        Data(address=SETUP_ROWS, old=SETUP_ROWS_STOCK, symbol='z63_g2_setup_rows', cls='D', wrapper='S', target='data',
+             set=SETUP_SET, rank=1, all_or_none=True, needs_q=True,
+             purpose='C2.00 Setup Menu rows 0xA028D55A0 -> z63_g2_setup_rows (51 rows: 50 stock + ITEM_PROBE_MENU 0x4DD5)'),
+        Data(address=SETUP_EVENTS, old=SETUP_EVENTS_STOCK, symbol='z63_g2_setup_events', cls='D', wrapper='S', target='data',
+             set=SETUP_SET, rank=2, all_or_none=True, needs_q=True,
+             purpose='C2.00 Setup Menu events 0xA028D55A8 -> z63_g2_setup_events (51 event tables)'),
+        Value16(address=SETUP_COUNT, old=50, new=51, cls='D', set=SETUP_SET, rank=3, all_or_none=True, needs_q=True,
+                purpose='C2.00 Setup Menu row count 0xA028D55B0: 50 -> 51'),
+        Data(address=SETUP_ENTRY, old=SETUP_ENTRY_STOCK, symbol='z63_g2_setup_entry', cls='D', wrapper='C',
+             set=SETUP_SET, rank=4, all_or_none=True, needs_q=True, stores=True,
+             purpose='C2.00 Setup Menu entry handler 0xA028F9848 -> z63_g2_setup_entry'),
+        Data(address=SETUP_REFRESH, old=SETUP_REFRESH_STOCK, symbol='z63_g2_setup_refresh', cls='D', wrapper='C',
+             set=SETUP_SET, rank=5, all_or_none=True, needs_q=True, stores=True,
+             purpose='C2.00 Setup Menu refresh handler 0xA028F9868 -> z63_g2_setup_refresh'),
+    ) if TARGET == 'c200' else ()),
     shared=(Shared(site='video_refresh'),),
     entries=(Entry('z63_g2_open_nraw', wrapper='S', stores=True), Entry('z63_g2_open_quality', wrapper='S', stores=True),
              Entry('z63_g2_open_desqueeze', wrapper='S', stores=True), Entry('z63_g2_open_log', wrapper='S', stores=True),
              Entry('z63_g2_guard_desqueeze', wrapper='S'), Entry('z63_g2_guard_desqueeze_parent', wrapper='S'),
              Entry('z63_g2_guard_log', wrapper='S'), Entry('z63_g2_guard_log_parent', wrapper='S'),
              Entry('z63_g2_pick_quality', wrapper='A', stores=True), Entry('z63_g2_pick_reset', wrapper='A', stores=True),
-             Entry('z63_g2_pick_desqueeze', wrapper='A', stores=True), Entry('z63_g2_pick_log', wrapper='A', stores=True)),
+             Entry('z63_g2_pick_desqueeze', wrapper='A', stores=True), Entry('z63_g2_pick_log', wrapper='A', stores=True)) + ((
+             Entry('z63_g2_open_probe', wrapper='S', stores=True),
+             Entry('z63_g2_guard_probe', wrapper='S'), Entry('z63_g2_guard_probe_parent', wrapper='S'),
+             Entry('z63_g2_pick_probe', wrapper='A', stores=True),
+             ) if TARGET == 'c200' else ()),
     rows=('z63_g2_rows', 48),
-    assets=(Asset(ASSET[0], ASSET[1], 'G2 menu tables: 48-row template, event pointers, transitions, sub-page items'),),
+    assets=(Asset(ASSET[0], ASSET[1], 'G2 menu tables: 48-row video template, setup menu tables, transitions, sub-page items'),),
     sanitise=(Sanitise(SUB_PAGE + 8, 8, SUB_STOCK[0], ASSET[0], ASSET[1], _PURPOSE_SAN + ' (elements)'),
               Sanitise(SUB_PAGE + 16, 8, SUB_STOCK[1], ASSET[0], ASSET[1], _PURPOSE_SAN + ' (items)'),
               Sanitise(SUB_PAGE + 24, 8, SUB_STOCK[2], ASSET[0], ASSET[1], _PURPOSE_SAN + ' (events)'),
@@ -210,15 +268,131 @@ GROUP = Group(
     text_slots=TEXT_SLOTS,
     state=(0x840, 112),
     stock_calls={'stock_video_entry': VIDEO_ENTRY_STOCK, 'stock_sub_entry': SUB_ENTRY_STOCK,
-                 'stock_save_worker': 0x41003538, 'stock_save_request': 0x41003BC0,
-                 'stock_row_value': 0x4052C900, 'stock_text_store': 0x404066C8, 'stock_text_bind': 0x4040A1AC,
+                 'stock_save_worker': OBSERVER_CALLEE, 'stock_save_request': SAVE_REQUEST,
+                 'stock_row_value': ROW_VALUE,
+                 'stock_text_store': 0x404068F0 if TARGET == 'c200' else 0x404066C8,
+                 'stock_text_bind': 0x4040A1AC,
                  'stock_widget_find': 0x403ADA94, 'stock_widget_show': 0x40409F74, 'stock_row_enable': 0x404054A8,
                  'stock_entry_guard': 0x403BF168, 'stock_set_cursor': 0x403C0F8C, 'stock_set_mark': 0x403C0FFC,
                  'stock_parent_guard': PARENT_GUARD, 'stock_font_cache': 0x40339E44, 'stock_language': 0x4033994C,
-                 'stock_font_face': 0x40339F9C, 'stock_font_size': 0x4033A0A8, 'stock_font_align': 0x4033A170},
-    save_calls={'stock_save_request': 0x41003BC0},
+                 'stock_font_face': 0x40339F9C, 'stock_font_size': 0x4033A0A8, 'stock_font_align': 0x4033A170,
+                 **({'stock_peak_enable': PEAK_ENABLE_CALLEE,
+                     'stock_setup_entry': SETUP_ENTRY_STOCK,
+                     'stock_setup_refresh': SETUP_REFRESH_STOCK} if TARGET == 'c200' else {})},
+    save_calls={'stock_save_request': SAVE_REQUEST},
     install_needs_q=True, terms=(SAVE_TERM,),
     hook_stores=True,
     stock_header='z63patch.gate_groups.menu:stock_header',   # -include from the build's temporary directory (gate.link_group)
     replay_tests=('tests/test_arm_time_s7_menu.py',),
     movie_publish=True)   # G2 never reads the published word (menus show the stored word)
+
+# ---- the stills black level opt-in row (built with -DZ63_BL_OPTIN) ----
+CS_PAGE, CS_COUNT = 0xA028C1F40, 97
+CS_EVENTS = CS_PAGE + 0x18
+CS_HANDLERS = 0xA028F6CB0
+CS_ROW, CS_LABEL, CS_TARGET = 29, 0x448, 0x1BF
+ROW_STATE = 0x403C2F78
+CS_REGISTRY = 0xA0284AADE + 51 * 10                          # custom family record 51
+CS_ADDABLE = CS_REGISTRY + 8
+CS_GROUP, CS_FIRST = 3, 27
+CS_SET = 'custom_menu'
+OPTIN_ITEMS = dict(ITEM_BL_0=11813, ITEM_BL_1=11815)
+OPTIN_TEXT_SLOTS = (270, 271, 272)
+OPEN_DONE = 0x403C2C5C
+REFUSE = GUARD_2AE
+
+if TARGET == 'c200':
+    CS_ROWS, CS_EVENTS_STOCK = 0x43B48070, 0x43B49120
+    CS_ENTRY, CS_LEAVE = 0x4053AF1C, 0x4053B23C
+    CS_ID, CS_PICKER = 0x3485, 0x3F53
+    CS_SHOW, CS_VALUE = 0x4053AFF0, 0x4053D52C
+    CS_OFFSET_SET = 0x4052E828
+    CS_FIRST_ID, CS_PREV_ID = 0x32A4, 0x32A9
+    CS_MOV_ID, CS_MOV_WIDGET = 0x528690A1, 0x5289B7C2
+else:
+    CS_ROWS, CS_EVENTS_STOCK = 0x43B486F0, 0x43B497A0
+    CS_ENTRY, CS_LEAVE = 0x4053B07C, 0x4053B39C
+    CS_ID, CS_PICKER = 0x3487, 0x3F55
+    CS_SHOW, CS_VALUE = 0x4053B150, 0x4053D68C
+    CS_OFFSET_SET = 0x4052E988
+    CS_FIRST_ID, CS_PREV_ID = 0x32A6, 0x32AB
+    CS_MOV_ID, CS_MOV_WIDGET = 0x528690E1, 0x5289B802
+
+
+def optin_tables(stock):
+    """The stock inputs of the opt-in row, read and checked from the user's MAIN."""
+    t = stock_tables(stock)
+    q = lambda va: struct.unpack_from('<Q', stock, off(va))[0]
+    w = lambda va: struct.unpack_from('<I', stock, off(va))[0]
+    h = lambda va: struct.unpack_from('<H', stock, off(va))[0]
+    _need((q(CS_PAGE + 0x10), q(CS_EVENTS), h(CS_PAGE + 0x20)) == (CS_ROWS, CS_EVENTS_STOCK, CS_COUNT), 'custom page words')
+    _need((q(CS_HANDLERS), q(CS_HANDLERS + 8)) == (CS_ENTRY, CS_LEAVE), 'custom page handlers')
+    rows = [struct.unpack_from('<11I', stock, off(CS_ROWS + 44 * i)) for i in range(CS_COUNT)]
+    _need(rows[CS_ROW][:3] == (CS_LABEL,) * 3 and rows[CS_ROW][6] == CS_ID and [r[6] for r in rows].count(CS_ID) == 1, 'custom row 29')
+    _need(rows[CS_FIRST][6] == CS_FIRST_ID and rows[CS_ROW - 1][6] == CS_PREV_ID, 'custom group d rows')
+    _need(w(CS_SHOW - 0x18) == CS_MOV_ID and w(CS_SHOW - 4) == 0x52800022 and w(CS_SHOW) == bl_word(CS_SHOW, ROW_STATE), 'hide call of row 29')
+    _need(w(CS_VALUE - 0xC) == CS_MOV_ID and w(CS_VALUE - 8) == CS_MOV_WIDGET and w(CS_VALUE) == bl_word(CS_VALUE, ROW_VALUE), 'refresh lookup of row 29')
+    _need(struct.unpack_from('<5H', stock, off(CS_REGISTRY)) == (CS_ID, CS_PICKER, 0x193, CS_TARGET, 1), 'registry record of row 29')
+    events = list(struct.unpack_from(f'<{CS_COUNT}Q', stock, off(CS_EVENTS_STOCK)))
+    table = []
+    for i in range(80):
+        r = struct.unpack_from('<4Q', stock, off(events[CS_ROW] + 32 * i))
+        table.append(r)
+        if r[0] == 1010:
+            break
+    _need(table[-1][0] == 1010, 'row 29 event table')
+    opens = [r for r in table if r[3] == CS_TARGET]
+    _need([r[0] for r in opens] == [0x2B3, 0x2B8, 0x2CC, 0x2DB] and all(r[1] == OPEN_DONE and r[2] == 0 for r in opens), 'row 29 transitions')
+    _need(sum(1 for e in events if e == events[CS_ROW]) == 1, 'row 29 event table shared')
+    return dict(t, cs_events=events, cs_table=table)
+
+
+def optin_header(stock):
+    """stock_header plus the opt-in row's stock tables."""
+    t = optin_tables(stock)
+    ull = lambda v: f'{v:#x}ull'
+    ev = t['cs_events']
+    lines = [stock_header(stock).rstrip('\n'),
+             '#define Z63_G2_CS_EVENTS_A ' + ','.join(ull(e) for e in ev[:CS_ROW]),
+             '#define Z63_G2_CS_EVENTS_B ' + ','.join(ull(e) for e in ev[CS_ROW + 1:]),
+             f'#define Z63_G2_CS_ROWS {len(t["cs_table"])}u',
+             '#define Z63_G2_CS_TABLE(X) ' + ' '.join(f'X({",".join(ull(v) for v in r)})' for r in t['cs_table'])]
+    return '\n'.join(lines) + '\n'
+
+
+def optin_row(group, **changes):
+    import dataclasses
+    defines = tuple(group.defines) + tuple(d for d in ('-DZ63_PRRAW', '-DZ63_BL_OPTIN', '-DZ63_BL_OPTIN_ROW') if d not in group.defines)
+    records = (
+        Value16(address=CS_ADDABLE, old=1, new=0, cls='D', set=CS_SET, rank=1, all_or_none=True, needs_q=True,
+                purpose=f'Recent Settings registry, custom record 51 (row {CS_ID:#x}): addable 1 -> 0'),
+        Data(address=CS_HANDLERS + 8, old=CS_LEAVE, symbol='z63_g2_cs_leave', cls='D', wrapper='C', set=CS_SET, rank=2,
+             all_or_none=True, needs_q=True, stores=True,
+             purpose='custom page leave handler 0xA028F6CB8 -> z63_g2_cs_leave'),
+        Data(address=CS_EVENTS, old=CS_EVENTS_STOCK, symbol='z63_g2_cs_events', cls='D', wrapper='S', target='data', set=CS_SET,
+             rank=3, all_or_none=True, needs_q=True,
+             purpose='custom page event pointers 0xA028C1F58 -> z63_g2_cs_events (97, row 29 through z63_g2_open_optin)'),
+        Code(address=CS_VALUE, old=bl_word(CS_VALUE, ROW_VALUE), symbol='z63_g2_cs_value', link=True, cls='A', wrapper='C',
+             set=CS_SET, rank=4, all_or_none=True, needs_q=True, stores=True,
+             purpose='custom page refresh: bl ROW_VALUE -> z63_g2_cs_value'),
+        Code(address=CS_SHOW, old=bl_word(CS_SHOW, ROW_STATE), symbol='z63_g2_cs_show', link=True, cls='A', wrapper='C',
+             set=CS_SET, rank=5, all_or_none=True, needs_q=True, stores=True,
+             purpose='custom page entry: bl 0x403C2F78 (row 29 hidden) -> z63_g2_cs_show'),
+    )
+    stock_calls = dict(group.stock_calls, stock_cs_row_state=ROW_STATE, stock_cs_leave=CS_LEAVE, stock_cs_offset=CS_OFFSET_SET,
+                       stock_widget_value=0x40409F44, stock_widget_clear=0x40405598)
+    entries = tuple(group.entries) + (Entry('z63_g2_open_optin', wrapper='S', stores=True), Entry('z63_g2_guard_optin', wrapper='S'),
+                                      Entry('z63_g2_guard_optin_parent', wrapper='S'), Entry('z63_g2_pick_optin', wrapper='A', stores=True))
+    fields = dict(name=f'{group.name}_optin', title=f'{group.title} with the stills black level opt-in row',
+                  defines=defines, records=tuple(group.records) + records, stock_calls=stock_calls, entries=entries,
+                  text_slots=tuple(group.text_slots) + OPTIN_TEXT_SLOTS,
+                  stock_header='z63patch.gate_groups.menu:optin_header',
+                  replay_tests=tuple(group.replay_tests) + ('tests/test_arm_time_s7_menu_optin.py',))
+    fields.update(changes)
+    return dataclasses.replace(group, **fields)
+
+
+from .prores import prraw_variant as _prraw_variant   # noqa: E402
+from . import all2_variant as _all2_variant           # noqa: E402
+VARIANTS = (optin_row(GROUP), _prraw_variant(GROUP), optin_row(_all2_variant(GROUP), name='menu_all2'))
+STAGES['s7-blackseq-optin-row'] = ('marker', 'menu_optin', 'blacklevel_seq_optin')

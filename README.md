@@ -22,6 +22,17 @@
 
 ---
 
+> [!NOTE]
+> **Nikon Z6III C2.00 Port & Enhancements (`release/v0.2.1-c200`)**
+>
+> 本分支基于上游 [`RdWing/z63patch`](https://github.com/RdWing/z63patch)（C2.01）移植至 **Nikon Z6III 官方固件 C2.00**，并在此基础上新增了以下适配与功能：
+> - **简体中文汉化与字库适配**：完整简体中文菜单本地化，新增外挂全量中文字库钩子（`G14`，支持 `ZH_FULL.HIF` 并在无字库时安全降级）。
+> - **H.265 3:2 Open Gate 拍摄支持与修复**：支持 H.265 `3840×2560` 3:2 Open Gate（含 50p/60p、30p/25p/24p），修复 ISP 路由、YUVCMP、e-VR、Pool 缓冲及待机状态切换问题，同步完善 N-RAW 3:2、反挤压、i 菜单列表与峰值对焦解锁。
+> - **机内诊断探针与监控插件（`G15`）**：新增原生只读诊断探针与 H.265 黑盒记录模块，可在机内设定菜单中直接开关控制。
+> - **上游特性同步**：已同步移植上游 `v0.2.1` 的 N-Log NR、RAW 预拍、黑电平修正、ProRes RAW Normal 等核心更新。
+>
+> *This branch ports [`RdWing/z63patch`](https://github.com/RdWing/z63patch) to Nikon Z6III firmware **C2.00**, adding Simplified Chinese UI & external font (`ZH_FULL.HIF`) support, H.265 3:2 Open Gate support & fixes, and an in-camera diagnostic/monitoring probe (`G15`). In alignment with upstream policy, no flashing or installation instructions are provided here; firmware modification carries hardware risk.*
+
 > [!CAUTION]
 > **This has never been installed on a real camera, and you should not try yet.**
 > Every build this project produces is marked `DO_NOT_FLASH`. A firmware crash early in startup could leave a Z6III that cannot be recovered without Nikon service. There are no install instructions here on purpose.

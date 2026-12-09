@@ -27,21 +27,31 @@ emulator experiments only; the summary then says "verified": false.
 """
 import argparse
 import json
+import os
 from pathlib import Path
 import shutil
 import sys
 import tempfile
+
+# Pre-parse --target before importing z63patch modules so target constants bind cleanly.
+for _i, _a in enumerate(sys.argv[1:]):
+    if _a == '--target' and _i + 2 < len(sys.argv):
+        os.environ['Z63_TARGET'] = sys.argv[_i + 2]
+    elif _a.startswith('--target='):
+        os.environ['Z63_TARGET'] = _a.split('=', 1)[1]
+
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from z63patch.arm_time import STAGES,build,recipe,write_json
 from z63patch import gate
 from z63patch import verify_arm_time
 from z63patch import verify_gate
 from z63patch.publish import publish
+from z63patch.image import TARGET
 
 ROOT=Path(__file__).resolve().parents[1]
 
 
-def recipe_path(stage):return ROOT/'profiles'/f'z6iii-c201-arm-time-{stage}-recipe.json'
+def recipe_path(stage):return ROOT/'profiles'/f'z6iii-{TARGET}-arm-time-{stage}-recipe.json'
 
 
 def verify(stock,data,manifest,stage,pinned):
@@ -61,6 +71,7 @@ def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('main',type=Path)
     p.add_argument('--stage',choices=STAGES+gate.STAGES,required=True)
+    p.add_argument('--target',choices=('c201','c200'),default=TARGET)
     p.add_argument('--output',type=Path)
     p.add_argument('--compiler',default='clang')
     p.add_argument('--check',action='store_true',help='require the reviewed recipe output')

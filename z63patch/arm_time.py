@@ -48,7 +48,7 @@ import tempfile
 import zlib
 from pathlib import Path
 
-from .image import Image, require, MAIN_SHA256
+from .image import Image, require, MAIN_SHA256, TARGET
 from .linker import link
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -62,13 +62,14 @@ ANCHOR=0x40194FF0
 GUARD_RESERVATION=(0x40194F00,0x40195000)   # 0x40194180..0x40194F00 is left free
 W3=(0x40168000,0x40195000)                   # small text window copied to RAM (W3)
 HOOK,HOOK_RETURN,POLL=0x4032768C,0x40327690,0x403277C0
-DETECT_SAMPLE=0xA0305DAA5      # slot record 0 (CFexpress) current sample
+DETECT_SAMPLE=0xA03059AA5 if TARGET=='c200' else 0xA0305DAA5      # slot record 0 (CFexpress) current sample
 CARD_PRESENT=1                 # settled in the emulator: 1 with a card, 0 without
 MAGIC=b'Z63GATE1'
 VERSION=1
-TRIAL_POINTER,TRIAL_STOCK=0xA028F5600,0x40596140
+TRIAL_POINTER=0xA028F5600
+TRIAL_STOCK=0x40595FDC if TARGET=='c200' else 0x40596140
 TRIAL_GROUPS=1                 # group bit 0: the S3 trial adapter (and the S4 code word)
-CODE_SITE,CODE_TARGET=0x4059652C,0x4040A1AC   # S4: bl TEXT_BIND in the video menu refresh (menu only)
+CODE_SITE,CODE_TARGET=(0x405963C8,0x4040A1AC) if TARGET=='c200' else (0x4059652C,0x4040A1AC)   # S4: bl TEXT_BIND in the video menu refresh (menu only)
 CODE_STOCK=0x94000000|(((CODE_TARGET-CODE_SITE)>>2)&0x3FFFFFF)   # The BL is derived, not stored
 ARM_MAGIC=b'Z63ARM\0\1'
 # S5 (infrastructure, features off). Kinds: 1 = 64-bit data word, 2 = instruction word, 3 = the
@@ -76,14 +77,18 @@ ARM_MAGIC=b'Z63ARM\0\1'
 S5_GROUPS=1                    # group bit 0: infrastructure
 S5_TABLE=0x401FFC00            # 24 records of 32 bytes fit below the header
 K_DATA,K_CODE,K_PAGE=1,2,3
-ITEMS_POINTER,ITEMS_STOCK,ITEMS_COUNT=0xA028CAE20,0x43CB3868,0xA028CAE30   # video menu page +0x10, +0x20
+ITEMS_POINTER,ITEMS_STOCK,ITEMS_COUNT=(0xA028CAE20,0x43CB31E8,0xA028CAE30) if TARGET=='c200' else (0xA028CAE20,0x43CB3868,0xA028CAE30)   # video menu page +0x10, +0x20
 DISPATCH_REGISTER=0x40C00204   # (object, callback, mask, config): stores the callback at object+0x48
 # R class: (registration call, object, stock callback, thunk)
-S5_CALLBACKS=((0x40755A44,0xA048BAF98,0x40755A54,'z63_capture_dispatch','capture dispatcher callback'),
+S5_CALLBACKS=((0x40755774,0xA048B6B58,0x40755784,'z63_capture_dispatch','capture dispatcher callback'),
+              (0x40D22670,0xA03320B68,0x40D22760,'z63_movie_dispatch','movie dispatcher callback')) if TARGET=='c200' else (
+              (0x40755A44,0xA048BAF98,0x40755A54,'z63_capture_dispatch','capture dispatcher callback'),
               (0x40D22680,0xA03324B68,0x40D22770,'z63_movie_dispatch','movie dispatcher callback'))
 # S class: every stock bl to the two pipeline transition entries that have callers. The third
 # wrapped entry of the feature builds, cancel 0x40E80FCC, has no reference in the image at all.
-S5_CALL_SITES=((0x40E80C74,'z63_pipeline_drain','pipeline drain',(0x40F6F204,0x40F72454,0x40F80910)),
+S5_CALL_SITES=((0x40E80C5C,'z63_pipeline_drain','pipeline drain',(0x40F6F1BC,0x40F72400,0x40F80874)),
+               (0x40E7FCF0,'z63_pipeline_configure','pipeline configure',(0x40F57264,0x40F66CB0,0x40F739D0,0x40F77D68,0x40F7E19C))) if TARGET=='c200' else (
+               (0x40E80C74,'z63_pipeline_drain','pipeline drain',(0x40F6F204,0x40F72454,0x40F80910)),
                (0x40E7FD08,'z63_pipeline_configure','pipeline configure',(0x40F572AC,0x40F66CFC,0x40F73A24,0x40F77DBC,0x40F7E22C)))
 S5_RECORDS=1+sum(len(x[3]) for x in S5_CALL_SITES)+len(S5_CALLBACKS)
 S5_SYMBOLS=('z63_entry','z63_armed','z63_enter','z63_leave','z63_capture_dispatch','z63_movie_dispatch',
@@ -157,9 +162,10 @@ def guard_words(entry,build_id):
     """The 23-instruction guard of design 5.3, its alignment word and literals (112 bytes)."""
     g=GUARD;at=lambda i:g+4*i
     stock=at(22);literals=g+96
-    w=[0xD2800000|(0xDAA5<<5)|16,                  # movz x16,#0xdaa5
-       0xF2A00000|(0x0305<<5)|16,                  # movk x16,#0x305,lsl #16
-       0xF2C00000|(0x000A<<5)|16,                  # movk x16,#0xa,lsl #32   -> 0xA0305DAA5
+    dlo,dmid,dhi=DETECT_SAMPLE&0xFFFF,(DETECT_SAMPLE>>16)&0xFFFF,(DETECT_SAMPLE>>32)&0xFFFF
+    w=[0xD2800000|(dlo<<5)|16,                      # movz x16,#dlo
+       0xF2A00000|(dmid<<5)|16,                     # movk x16,#dmid,lsl #16
+       0xF2C00000|(dhi<<5)|16,                      # movk x16,#dhi,lsl #32   -> DETECT_SAMPLE
        0x39400000|(16<<5)|17,                      # ldrb w17,[x16]
        0x7100001F|(CARD_PRESENT<<10)|(17<<5),      # cmp w17,#CARD_PRESENT
        bcond(at(5),stock,1),                       # b.ne stock
@@ -188,7 +194,7 @@ def guard_words(entry,build_id):
 
 
 
-UPDATE_CLIENT=0xA04073C70   # update signal word (BSS, 0 at idle)
+UPDATE_CLIENT=0xA0406FC60 if TARGET=='c200' else 0xA04073C70   # update signal word (BSS, 0 at idle)
 
 
 def guard_words_v2(entry,build_id):

@@ -18,7 +18,11 @@
  * exactly once with the caller's argument registers x0-x7, the hooks in the site's order.
  * Hook signatures: sites/nraw_budget.h. */
 #include "nraw_budget.h"
+#ifdef Z63_TARGET_C200
+__asm__("Z63_STOCK stock_nraw_budget,0x7cfc,0x40e6\n");
+#else
 __asm__("Z63_STOCK stock_nraw_budget,0x7d0c,0x40e6\n");
+#endif
 u64 stock_nraw_budget(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7);
 #define Z63_X_DECLARE_DECIDE(g,hook) u32 hook(u64 page,u32 phase,void *request,u32 decided);
 Z63_SITE_NRAW_BUDGET_DECIDE(Z63_X_DECLARE_DECIDE)

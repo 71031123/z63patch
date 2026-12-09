@@ -38,7 +38,7 @@ declared here as TWIN_RECORDS and used only by the variant open_gate_twin (open_
 Dropped from the design here: the B-tail adapters at 0x4105EF20 and 0x41175F48 (stock words are
 mov, not B/BL). Left to other parts: container sites (2.5) and NCTG/proxy descriptors (2.6): 10b;
 2.7 entry re-sites: ENT/10b; 2.8/2.10: 10c; 2.11: 10d."""
-from . import Code, bl_word
+from . import Code, bl_word, TARGET
 
 PLAN, PLAN_BL, PLAN_B = 0x4105D07C, 0x4105B368, 0x4105AE3C
 LEAF_EB40, LEAF_EBC0, LEAF_EC38, LEAF_EE00, CLASSIFY = 0x4105EB40, 0x4105EBC0, 0x4105EC38, 0x4105EE00, 0x41175E5C
@@ -83,6 +83,13 @@ STOCK_CALLS = {'stock_og_sz_dd44': 0x4105DD44, 'stock_og_sz_e078': 0x4105E078, '
                'stock_og_applier': APPLIER, 'stock_og_compare': COMPARE, 'stock_og_plan': PLAN, 'stock_og_leaf_eb40': LEAF_EB40, 'stock_og_leaf_ebc0': LEAF_EBC0,
                'stock_og_leaf_ec38': LEAF_EC38, 'stock_og_leaf_ee00': LEAF_EE00, 'stock_og_classify': CLASSIFY,
                'stock_og_dims': DIMS, 'stock_og_memcpy': MEMCPY}
+if TARGET == 'c200':
+    STOCK_CALLS['stock_og_sz_dcb4'] = 0x4105DCB4
+    STOCK_CALLS['stock_og_yuvcmp'] = 0x40C71E68
+    STOCK_CALLS['stock_og_poster'] = 0x40CC493C
+    STOCK_CALLS['stock_og_hv_resv'] = 0x410465B0
+    STOCK_CALLS['stock_og_pool_destroy'] = 0x40CDC2C4
+    STOCK_CALLS['stock_og_pool_init'] = 0x40CDC0CC
 
 
 def b_word(at, callee):
@@ -108,6 +115,19 @@ def _records():
         what = '; '.join(f'w{VALUE_SITES[k][3]} {VALUE_SITES[k][4]} -> {VALUE_SITES[k][5]} for {VALUE_SITES[k][6]}K '
                          f'(value site {VALUE_SITES[k][0]:#x})' for k in sites)
         add(at, b_word(at, target), sym, False, 'A', f'size function block tail: b {target:#x} -> b {sym} ({what}; then b {target:#x})')
+    if TARGET == 'c200':
+        add(0x4105DAA0, b_word(0x4105DAA0, 0x4105DCB4), 'g10_t_daa0', False, 'A',
+            'C2.00 size function 4K FX oversampled tail: b 0x4105dcb4 -> b g10_t_daa0 (w20 3432->4040, w13 3240->3840 for H.265 4K 3:2)')
+        add(0x4105DD90, bl_word(0x4105DD90, 0x4163A940), 'g10_sz_h265_4k', True, 'A',
+            'C2.00 size function 4K FX memcpy post-fix: bl memcpy -> bl g10_sz_h265_4k (H.265 4K 3:2 height 2160->2560 & active oversample rows)')
+        add(0x40CC4E60, bl_word(0x40CC4E60, 0x40C71E68), 'g10_yuvcmp', True, 'A',
+            'C2.00 YUVCMP main-surface config pre-fix (site 1): bl 0x40c71e68 -> bl g10_yuvcmp (H.265 4K 3:2 3840x2160 -> 3840x2560 Y/UV & reservations)')
+        add(0x40CC56A0, bl_word(0x40CC56A0, 0x40C71E68), 'g10_yuvcmp', True, 'A',
+            'C2.00 YUVCMP main-surface config pre-fix (site 2): bl 0x40c71e68 -> bl g10_yuvcmp (H.265 4K 3:2 3840x2160 -> 3840x2560 Y/UV & reservations)')
+        add(0x40E5AD44, bl_word(0x40E5AD44, 0x40CC493C), 'g10_poster', True, 'A',
+            'C2.00 MOV poster-frame YUVCMP setup pre-fix: bl 0x40cc493c -> bl g10_poster (H.265 4K 3:2 size_idx 3->2 for 2560p)')
+        add(0x40E705AC, bl_word(0x40E705AC, 0x410465B0), 'g10_hv_resv', True, 'A',
+            'C2.00 TENC pool 0x50 reservation pre-fix: bl 0x410465b0 -> bl g10_hv_resv (H.265 4K 3:2 w1 5->4 & live pool 0x50 stride refresh)')
     for at in EB40_SITES:
         add(at, bl_word(at, LEAF_EB40), 'g10_eb40', True, 'A', 'leaf 0x4105EB40 call: 4K reduced rows 2288 -> 2692 (old site 0x4105EB84)')
     for at in EBC0_SITES:

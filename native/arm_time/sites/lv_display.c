@@ -18,7 +18,11 @@
  * exactly once with the caller's argument registers x0-x7, the hooks in the site's order.
  * Hook signatures: sites/lv_display.h. */
 #include "lv_display.h"
+#ifdef Z63_TARGET_C200
+__asm__("Z63_STOCK stock_lv_display,0x7c4,0x40f1\n");
+#else
 __asm__("Z63_STOCK stock_lv_display,0x7ec,0x40f1\n");
+#endif
 u64 stock_lv_display(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7);
 #define Z63_X_DECLARE_PRE(g,hook) void hook(u64 page,u32 phase,void *self,u32 flag);
 Z63_SITE_LV_DISPLAY_PRE(Z63_X_DECLARE_PRE)

@@ -42,7 +42,7 @@ kind's path (received geometry), so a recording keeps one geometry through DRAIN
 integrity break passes through at once. Words claimed by other groups on the same
 descriptor table: G8 0xA029935B0 / 0xA02993F70, site nctg_class 0xA02993530; G6 dropped
 0xA02993530 / 0xA02993870 (tests check that no word is declared twice)."""
-from . import Code, Data, bl_word
+from . import Code, Data, bl_word, TARGET
 
 NRAW_BUILDER = 0x4109E61C
 NRAW_SITES = (0x40E7A10C, 0x40E7A174)
@@ -58,6 +58,8 @@ OLD_SITES = ((0x4109EF34, 3410, 4040, 6), (0x4109EF34, 2276, 2692, 4), (0x4109F7
              (0x40707018, 2268, 2688, 4), (0x40707500, 3402, 4032, 6), (0x407074E8, 2268, 2688, 4))
 STOCK_CALLS = {'stock_og_nraw_header': NRAW_BUILDER, 'stock_og_nctg_height': NCTG_HEIGHT,
                'stock_og_nctg_proxy': NCTG_PROXY, 'stock_og_nctg_crop': NCTG_CROP, 'stock_og_sps': SPS_WRITER}
+if TARGET == 'c200':
+    STOCK_CALLS['stock_og_mov_dims'] = 0x40CF5204
 
 
 def _records():
@@ -87,6 +89,10 @@ def _records():
         code(at, SPS_WRITER, 'g10_proxy_sps',
              'avcC sample-entry writer call: bl 0x40CEF168 -> bl g10_proxy_sps (a known stock 1920x1080 proxy SPS '
              'replaced by the 27:32 SAR SPS; old entry hook z63_og_sar_entry)')
+    if TARGET == 'c200':
+        code(0x40CF40C4, 0x40CF5204, 'g10_mov_dims',
+             'C2.00 MOV writer dims setup: bl 0x40CF5204 -> bl g10_mov_dims (H.265 4K 3:2 Open Gate: ctx+0x518/+0x51c '
+             '3840x2160 -> 3840x2560, feeding both hvc1 and tkhd)')
     return tuple(out)
 
 

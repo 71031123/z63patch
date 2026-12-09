@@ -16,10 +16,10 @@ import json
 from pathlib import Path
 import struct
 import zlib
-from .image import Image, require, sha
+from .image import Image, require, sha, TARGET
 from .deflate import fixed_zlib
 
-PROFILE=Path(__file__).resolve().parents[1]/'profiles/z6iii-c201-video-menu-icons.json'
+PROFILE=Path(__file__).resolve().parents[1]/f'profiles/z6iii-{TARGET}-video-menu-icons.json'
 
 
 def gray_png(raw):

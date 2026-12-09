@@ -53,11 +53,19 @@ typedef uint8_t u8;typedef uint16_t u16;typedef uint32_t u32;typedef uint64_t u6
 #define SUB_ITEMS     (SUB_PAGE+16u)
 #define SUB_EVENTS    (SUB_PAGE+24u)
 #define SUB_COUNT     (SUB_PAGE+32u)
+#ifdef Z63_TARGET_C200
+#define STOCK_ELEMENTS 0x43cb75d8ull
+#define STOCK_ITEMS    0x43cb76e8ull
+#define STOCK_EVENTS   0x43cb7740ull
+#define STYLE_WORDS    0xa03425680ull           /* text-slot descriptors, 24 B each, style index at +16 (C2.00) */
+#define FONT_CACHE     0xa034272a0ull
+#else
 #define STOCK_ELEMENTS 0x43cb7c58ull
 #define STOCK_ITEMS    0x43cb7d68ull
 #define STOCK_EVENTS   0x43cb7dc0ull
 #define STYLE_WORDS   0xa03429680ull           /* text-slot descriptors, 24 B each, style index at +16 */
 #define FONT_CACHE    0xa0342b2a0ull
+#endif
 #define FONT_RECORD   (Z63_STATE_G2+0x60u)     /* 16 B private font record, 16-aligned in the page */
 #define TITLE_WIDGET  0x82cu
 #define VALUE_WIDGET  0x4dbeu
@@ -83,8 +91,24 @@ typedef uint8_t u8;typedef uint16_t u16;typedef uint32_t u32;typedef uint64_t u6
 #define ITEM_LG_0  11605u
 #define ITEM_LG_1  11780u
 #define ITEM_LG_2  11720u
+#ifdef Z63_TARGET_C200
+#define ITEM_PROBE_MENU 0x4dd5u
+#define ITEM_PROBE_0    0x4dd6u
+#define ITEM_PROBE_1    0x4dd7u
+#define ITEM_PROBE_2    0x4dd8u
+#define ITEM_PROBE_3    0x4dd9u
+#define G15             15u
+#endif
 
-/* Text slots (TEXT_SLOTS[2] = 252-284). */
+/* Text slots (TEXT_SLOTS[2] = 240-245, 252-284). */
+#ifdef Z63_TARGET_C200
+#define S_PRB_LABEL 240u
+#define S_PRB_VALUE 241u
+#define S_PRB_0     242u
+#define S_PRB_1     243u
+#define S_PRB_2     244u
+#define S_PRB_3     245u
+#endif
 #define S_Q_LABEL 252u
 #define S_Q_VALUE 253u
 #define S_OPT_0   254u
@@ -111,6 +135,11 @@ void stock_text_store(const char *text,u32 slot,u32 style);
 void stock_text_bind(void *widget,u32 slot);
 void *stock_widget_find(u32 id,void *list);
 void stock_widget_show(void *widget,u32 on);
+#ifdef Z63_TARGET_C200
+void stock_peak_enable(void *widget,u32 on);
+u64 stock_setup_entry(void *window);
+u64 stock_setup_refresh(void *window);
+#endif
 void stock_row_enable(void *row,u32 disabled);
 u32 stock_entry_guard(void);
 void stock_set_cursor(void *window,u32 item);
@@ -138,6 +167,14 @@ void z63_g2_pick_quality(struct nav *n);
 void z63_g2_pick_reset(struct nav *n);
 void z63_g2_pick_desqueeze(struct nav *n);
 void z63_g2_pick_log(struct nav *n);
+#ifdef Z63_TARGET_C200
+u64 z63_g2_setup_entry(void *window);
+u64 z63_g2_setup_refresh(void *window);
+void z63_g2_open_probe(struct nav *n);
+u32 z63_g2_guard_probe(void);
+u32 z63_g2_guard_probe_parent(void);
+void z63_g2_pick_probe(struct nav *n);
+#endif
 
 /* ---- tables (asset 0x401A6000) ---- */
 #define ASSET __attribute__((section(".z63asset.401a6000"),used,aligned(16)))
@@ -149,7 +186,14 @@ void z63_g2_pick_log(struct nav *n);
 #define ROW_Q(...)  INSERT_(S_Q_LABEL,S_Q_VALUE,ITEM_VIDEO,__VA_ARGS__)
 #define ROW_DQ(...) INSERT_(S_DQ_LABEL,S_DQ_VALUE,ITEM_DESQ,__VA_ARGS__)
 #define ROW_LG(...) INSERT_(S_LG_LABEL,S_LG_VALUE,ITEM_LOG,__VA_ARGS__)
+#ifdef Z63_TARGET_C200
+/* C2.00 Chinese UI: bit 13 (0x2000) sets row label widget to type 4 (UTF-16LE text slot),
+ * bit 31 (0x80000000) sets value child widget to type 4 (UTF-16LE text slot), clearing the
+ * ASCII-slot bits 9 (0x200) and 3 (0x8). */
+#define INSERT_(label,value,item,a,b,c,d,e,f,g,h,i,j,k) {label,b,c,d,((e)&~0x208u)|0x80002000u,value,item,h,i,j,k},
+#else
 #define INSERT_(label,value,item,a,b,c,d,e,f,g,h,i,j,k) {label,b,c,d,(e)|0x200u,value,item,h,i,j,k},
+#endif
 ASSET const u32 z63_g2_rows[48][11]={
     Z63_G2_ROW_0(ROW) Z63_G2_ROW_1(ROW) Z63_G2_ROW_2(ROW) Z63_G2_ROW_3(ROW) Z63_G2_ROW_4(ROW)
     Z63_G2_ROW_5(ROW) Z63_G2_ROW_6(ROW) Z63_G2_ROW_7(ROW) Z63_G2_ROW_8(ROW) Z63_G2_ROW_9(ROW)
@@ -200,13 +244,25 @@ ASSET static const u64 g2_ok_quality[Z63_G2_SUB_ROWS][4]={Z63_G2_SUB_EVENTS(P_Q)
 ASSET static const u64 g2_ok_reset[Z63_G2_SUB_ROWS][4]={Z63_G2_SUB_EVENTS(P_R)};
 ASSET static const u64 g2_ok_desqueeze[Z63_G2_SUB_ROWS][4]={Z63_G2_SUB_EVENTS(P_DQ)};
 ASSET static const u64 g2_ok_log[Z63_G2_SUB_ROWS][4]={Z63_G2_SUB_EVENTS(P_LG)};
+#ifdef Z63_TARGET_C200
+#define P_PRB(...) PICK(z63_g2_pick_probe,__VA_ARGS__)
+ASSET static const u64 g2_ok_probe[Z63_G2_SUB_ROWS][4]={Z63_G2_SUB_EVENTS(P_PRB)};
+#endif
 
 /* Sub-page elements: stock, with the title element on text slot 258 (prores.py). */
+#ifdef Z63_TARGET_C200
+#define ELEMENT(a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q) {(b)==1u?S_TITLE:(a),(b)==1u?3u:(b),c,d,e,f,g,h,i,j,k,l,m,n,o,p,q},
+#else
 #define ELEMENT(a,b,c,d,e,f,g,h,i,j,k,l,m,n,o,p,q) {(b)==1u?S_TITLE:(a),(b)==1u?2u:(b),c,d,e,f,g,h,i,j,k,l,m,n,o,p,q},
+#endif
 ASSET static const u32 g2_elements[4][17]={Z63_G2_ELEMENTS(ELEMENT)};
 
-/* Option rows: the stock sub-page row 0 with its label slot, item id and flag 0x200. */
+/* Option rows: the stock sub-page row 0 with its label slot, item id and flag 0x200 (or 0x2000 UTF-16LE on C2.00). */
+#ifdef Z63_TARGET_C200
+#define OPTION(slot,id,a,b,c,d,e,f,g,h,i,j,k) {slot,b,c,d,((e)&~0x200u)|0x2000u,f,id,h,i,j,k},
+#else
 #define OPTION(slot,id,a,b,c,d,e,f,g,h,i,j,k) {slot,b,c,d,(e)|0x200u,f,id,h,i,j,k},
+#endif
 #define OPT(slot,id) Z63_G2_SUB_ITEM(OPTION,slot,id)
 /* Quality page A (ProRes or N-RAW: four options, then Reset) and B (H.265: five, then Reset);
  * the Reset-only page is the last row of A. */
@@ -229,15 +285,95 @@ ASSET static const u64 g2_events_lg[3]={FN(g2_ok_log),FN(g2_ok_log),FN(g2_ok_log
 #define ITEMS_RESET ((u64)(uintptr_t)g2_items_qa[4])
 #define ITEMS_DQ    ((u64)(uintptr_t)g2_items_dq)
 #define ITEMS_LG    ((u64)(uintptr_t)g2_items_lg)
+#ifdef Z63_TARGET_C200
+/* Setup Menu (小扳手) 51-row table (50 stock + appended row [50] ITEM_PROBE_MENU 0x4DD5)
+ * and 4-option standalone sub-page (0=OFF, 1=SNAP, 2=TRACE, 3=DIFF). */
+#define ROW_PRB(...) INSERT_(S_PRB_LABEL,S_PRB_VALUE,ITEM_PROBE_MENU,__VA_ARGS__)
+ASSET const u32 z63_g2_setup_rows[51][11]={
+    Z63_G2_SETUP_ROWS(ROW)
+    Z63_G2_ROW_9(ROW_PRB)
+};
+_Static_assert(sizeof(z63_g2_setup_rows)==51u*44u,"51 setup rows of 44 bytes");
+#define T_PRB(...) PARENT(z63_g2_open_probe,FN(z63_g2_guard_probe),FN(z63_g2_guard_probe_parent),__VA_ARGS__)
+ASSET static const u64 g2_trans_probe[Z63_G2_NRAW_ROWS][4]={Z63_G2_NRAW(T_PRB)};
+ASSET const u64 z63_g2_setup_events[51]={Z63_G2_SETUP_EVENTS,FN(g2_trans_probe)};
+_Static_assert(sizeof(z63_g2_setup_events)==51u*8u,"51 setup event pointers");
+ASSET static const u32 g2_items_prb[4][11]={OPT(S_PRB_0,ITEM_PROBE_0) OPT(S_PRB_1,ITEM_PROBE_1)
+                                            OPT(S_PRB_2,ITEM_PROBE_2) OPT(S_PRB_3,ITEM_PROBE_3)};
+ASSET static const u64 g2_events_prb[4]={FN(g2_ok_probe),FN(g2_ok_probe),FN(g2_ok_probe),FN(g2_ok_probe)};
+#define ITEMS_PRB   ((u64)(uintptr_t)g2_items_prb)
+#endif
+#ifdef Z63_PRRAW
+ASSET static const u32 g2_items_qc[3][11]={OPT(S_OPT_0,ITEM_OPT_0) OPT(S_OPT_1,ITEM_OPT_1) OPT(S_RESET,ITEM_RESET)};
+ASSET static const u64 g2_events_qc[3]={FN(g2_ok_quality),FN(g2_ok_quality),FN(g2_ok_reset)};
+#define ITEMS_QC    ((u64)(uintptr_t)g2_items_qc)
+static inline u32 prraw_normal(void){return z63_settings_prraw(z63g_acq32(Z63S_WORD));}
+#endif
+#ifdef Z63_BL_OPTIN_ROW
+#if !defined(Z63_PRRAW)||!defined(Z63_BL_OPTIN)
+#error "the opt-in row saves field 6 through the opt-in record format: -DZ63_PRRAW -DZ63_BL_OPTIN"
+#endif
+#define G13 13u
+#define CS_PAGE        0xa028c1f40ull          /* page record of object 0x193 */
+#define CS_COUNT       97u
+#define CS_HANDLERS    0xa028f6cb0ull
+#define CS_ROW         29u
+#define CS_STOCK_LABEL 0x448u                  /* row 29's label: "Disable" */
+#define CS_ROW_CLASS   0x4032b7c8ull           /* a row widget's +0x58 method */
+#define CS_ADDABLE     0xa0284ace4ull          /* Recent Settings registry: row 29's addable half-word */
+#define CS_GROUP       3u                      /* group d: first row 27, row 28 */
+#define CS_FIRST       27u
+#ifdef Z63_TARGET_C200
+#define CS_ROWS        0x43b48070ull
+#define CS_ID          0x3485u
+#define CS_VALUE_W     0x4dbeu
+#define CS_HIDDEN      0xa03411a48ull
+#define CS_HIDDEN_BASE 0x2988u
+#else
+#define CS_ROWS        0x43b486f0ull
+#define CS_ID          0x3487u
+#define CS_VALUE_W     0x4dc0u
+#define CS_HIDDEN      0xa03415a48ull
+#define CS_HIDDEN_BASE 0x298au
+#endif
+#define S_BL_LABEL 270u
+#define S_BL_0     271u
+#define S_BL_1     272u
+#define ITEM_BL_0 11813u
+#define ITEM_BL_1 11815u
+u64 stock_cs_row_state(void *window,u64 index,u64 state);
+u64 stock_cs_leave(void *window);
+void stock_cs_offset(u32 group,u32 offset);
+u32 stock_widget_value(void *widget,u32 type,u32 value);
+void stock_widget_clear(void *widget);
+void z63_g2_open_optin(struct nav *n);
+u32 z63_g2_guard_optin(void);
+u32 z63_g2_guard_optin_parent(void);
+void z63_g2_pick_optin(struct nav *n);
+u64 z63_g2_cs_leave(void *window);
+#define T_OPTIN(e,h,g,f) {e,(f)==0x1bfu?FN(z63_g2_open_optin):(h),(e)==0x2aeu||(e)==0x2ddu?0x403c2d0cull: \
+                          (f)==0x1bfu?((g)?FN(z63_g2_guard_optin_parent):FN(z63_g2_guard_optin)):(g),(f)==0x1bfu?0x119u:(f)},
+ASSET static const u64 g2_trans_optin[Z63_G2_CS_ROWS][4]={Z63_G2_CS_TABLE(T_OPTIN)};
+ASSET const u64 z63_g2_cs_events[CS_COUNT]={Z63_G2_CS_EVENTS_A,FN(g2_trans_optin),Z63_G2_CS_EVENTS_B};
+_Static_assert(sizeof(z63_g2_cs_events)==CS_COUNT*8u,"97 event pointers");
+#define P_BL(...) PICK(z63_g2_pick_optin,__VA_ARGS__)
+ASSET static const u64 g2_ok_optin[Z63_G2_SUB_ROWS][4]={Z63_G2_SUB_EVENTS(P_BL)};
+ASSET static const u32 g2_items_optin[2][11]={OPT(S_BL_0,ITEM_BL_0) OPT(S_BL_1,ITEM_BL_1)};
+ASSET static const u64 g2_events_optin[2]={FN(g2_ok_optin),FN(g2_ok_optin)};
+#define ITEMS_OPTIN ((u64)(uintptr_t)g2_items_optin)
+#endif
 
 /* ---- reads ---- */
-enum {M_NONE=0,M_PRORES=1,M_H265=2,M_NRAW=3};
-enum {PG_NONE=0,PG_QA,PG_QB,PG_RESET,PG_DQ,PG_LG};
+enum {M_NONE=0,M_PRORES=1,M_H265=2,M_NRAW=3,M_PRRAW=4};
+enum {PG_NONE=0,PG_QA,PG_QB,PG_RESET,PG_DQ,PG_LG,PG_QC,PG_OPTIN,PG_PRB};
 static u32 live(u64 p,u32 group){return p&&z63g_phase(p,group)?1u:0u;}
 /* The quality page's mode: the file type (its RAM slot) and whether its owner group is live. */
 static u32 mode(u64 p) {
     u32 type=z63g_ld32(Z63_SLOT_FILE_TYPE);
     if(type==4u)return live(p,G4)?M_PRORES:M_NONE;
+#ifdef Z63_PRRAW
+    if(type==5u)return live(p,G4)?M_PRRAW:M_NONE;
+#endif
     if(type==2u||type==3u)return live(p,G5)?M_H265:M_NONE;
     if(type==6u)return live(p,G6)?M_NRAW:M_NONE;
     return M_NONE;
@@ -258,6 +394,15 @@ static u32 page_of(u64 items) {
     if(items==ITEMS_RESET)return PG_RESET;
     if(items==ITEMS_DQ)return PG_DQ;
     if(items==ITEMS_LG)return PG_LG;
+#ifdef Z63_PRRAW
+    if(items==ITEMS_QC)return PG_QC;
+#endif
+#ifdef Z63_BL_OPTIN_ROW
+    if(items==ITEMS_OPTIN)return PG_OPTIN;
+#endif
+#ifdef Z63_TARGET_C200
+    if(items==ITEMS_PRB)return PG_PRB;
+#endif
     return PG_NONE;
 }
 
@@ -265,7 +410,11 @@ static u32 page_of(u64 items) {
 /* The private font record (prores.c text()): the inserted rows take the face, size and
  * alignment of the stock N-RAW quality label. Our slots only; style 4 only. */
 __attribute__((noinline)) static void g2_font(u64 p,u32 slot) {
+#ifdef Z63_TARGET_C200
+    if(!p||!((slot>=S_PRB_LABEL&&slot<=S_PRB_3)||(slot>=S_Q_LABEL&&slot<=S_RESET)))return;
+#else
     if(!p||slot<S_Q_LABEL||slot>S_RESET)return;
+#endif
     u64 cache=stock_font_cache();
     u64 record=p+FONT_RECORD;
     if(cache!=FONT_CACHE||record<cache||((record-cache)&15u)||(record-cache)/16u>0x7fffffffu)return;
@@ -286,6 +435,30 @@ __attribute__((noinline)) static void g2_font(u64 p,u32 slot) {
 
 /* Every text and id table in the asset: the verifier scans the group's rodata as code. */
 #define STR(name,text) ASSET static const char name[]=text;
+#ifdef Z63_TARGET_C200
+/* Z63_ZH_C200_STRINGS_BEGIN */
+STR(t_hq,"HQ") STR(t_std,"标准") STR(t_lt,"LT") STR(t_proxy,"代理")
+STR(t_100,"100%") STR(t_60,"60%") STR(t_45,"45%") STR(t_30,"30%") STR(t_20,"20%")
+STR(t_high,"高") STR(t_fine,"精细") STR(t_normal,"标准") STR(t_basic,"基本")
+STR(t_dq1,"1.25x") STR(t_dq2,"1.30x") STR(t_dq3,"1.33x") STR(t_dq4,"1.50x") STR(t_dq5,"1.60x")
+STR(t_dq6,"1.80x") STR(t_dq7,"2.00x")
+STR(t_nlog,"N-Log") STR(t_slog3,"S-Log3") STR(t_log3g10,"Log3G10")
+STR(off_text,"关闭") STR(cfg_error,"配置错误") STR(save_failed,"保存失败") STR(reset_text,"重置补丁设置")
+STR(t_title_prores,"ProRes 编码品质") STR(t_title_h265,"H.265 码率比例") STR(t_title_nraw,"N-RAW 码率档位")
+STR(t_title_none,"补丁设置") STR(t_desqueeze,"变形镜头反挤压") STR(t_log,"Log 曲线类型")
+#ifdef Z63_PRRAW
+STR(t_title_prraw,"ProRes RAW品质")
+#endif
+#ifdef Z63_BL_OPTIN_ROW
+STR(t_bl_title,"静态照片黑电平") STR(t_on,"开启")
+STR(t_bl_off,"照片黑电平: 关闭") STR(t_bl_on,"照片黑电平: 开启")
+STR(t_bl_cfg,"照片黑电平: 配置错误") STR(t_bl_failed,"照片黑电平: 保存失败")
+#endif
+STR(t_prb_title,"系统诊断探针")
+STR(t_prb_opt1,"立即拍全量快照") STR(t_prb_opt2,"录影黑匣子") STR(t_prb_opt3,"全量变更轮询")
+STR(t_prb_v1,"快照") STR(t_prb_v2,"黑匣子") STR(t_prb_v3,"变更轮询")
+/* Z63_ZH_C200_STRINGS_END */
+#else
 STR(t_hq,"HQ") STR(t_std,"Standard") STR(t_lt,"LT") STR(t_proxy,"Proxy")
 STR(t_100,"100%") STR(t_60,"60%") STR(t_45,"45%") STR(t_30,"30%") STR(t_20,"20%")
 STR(t_high,"High") STR(t_fine,"Fine") STR(t_normal,"Normal") STR(t_basic,"Basic")
@@ -295,6 +468,28 @@ STR(t_nlog,"N-Log") STR(t_slog3,"S-Log3") STR(t_log3g10,"Log3G10")
 STR(off_text,"Off") STR(cfg_error,"CFG error") STR(save_failed,"Save failed") STR(reset_text,"Reset patch settings")
 STR(t_title_prores,"Video quality (ProRes)") STR(t_title_h265,"Video quality (H.265)") STR(t_title_nraw,"N-RAW tier")
 STR(t_title_none,"Patch settings") STR(t_desqueeze,"Desqueeze") STR(t_log,"Log type")
+#ifdef Z63_PRRAW
+STR(t_title_prraw,"Video quality (ProRes RAW)")
+#endif
+#ifdef Z63_BL_OPTIN_ROW
+STR(t_bl_title,"Stills black level") STR(t_on,"On")
+STR(t_bl_off,"Stills black level: Off") STR(t_bl_on,"Stills black level: On")
+STR(t_bl_cfg,"Stills black level: CFG error") STR(t_bl_failed,"Stills black level: Save failed")
+#endif
+#endif
+#ifdef Z63_PRRAW
+ASSET static const char *const prraw_labels[4]={t_hq,t_normal,t_lt,t_proxy};   /* rows 0-1 shown */
+ASSET static const u32 ids_qc[3]={ITEM_OPT_0,ITEM_OPT_1,ITEM_RESET};
+ASSET static const u32 ids_reset_qc[3]={0,0,ITEM_RESET};
+#endif
+#ifdef Z63_BL_OPTIN_ROW
+ASSET static const u32 ids_optin[2]={ITEM_BL_0,ITEM_BL_1};
+#endif
+#ifdef Z63_TARGET_C200
+ASSET static const char *const prb_opts[4]={off_text,t_prb_opt1,t_prb_opt2,t_prb_opt3};
+ASSET static const char *const prb_vals[4]={off_text,t_prb_v1,t_prb_v2,t_prb_v3};
+ASSET static const u32 ids_prb[4]={ITEM_PROBE_0,ITEM_PROBE_1,ITEM_PROBE_2,ITEM_PROBE_3};
+#endif
 ASSET static const char *const prores_labels[4]={t_hq,t_std,t_lt,t_proxy};
 ASSET static const char *const h265_labels[5]={t_100,t_60,t_45,t_30,t_20};
 ASSET static const char *const nraw_labels[4]={t_high,t_fine,t_normal,t_basic};
@@ -307,11 +502,17 @@ ASSET static const u32 ids_reset_qa[5]={0,0,0,0,ITEM_RESET};
 ASSET static const u32 ids_reset_qb[6]={0,0,0,0,0,ITEM_RESET};
 
 static const char *quality_title(u32 m) {
+#ifdef Z63_PRRAW
+    if(m==M_PRRAW)return t_title_prraw;
+#endif
     return m==M_PRORES?t_title_prores:m==M_H265?t_title_h265:m==M_NRAW?t_title_nraw:t_title_none;
 }
 /* Labels of the quality page's options for the mode (slots 254-257, 259, 281). */
 static void quality_options(u64 p,u32 m) {
     const char *const *l=m==M_H265?h265_labels:m==M_NRAW?nraw_labels:prores_labels;
+#ifdef Z63_PRRAW
+    if(m==M_PRRAW)l=prraw_labels;
+#endif
     TEXT(p,l[0],S_OPT_0);TEXT(p,l[1],S_OPT_1);TEXT(p,l[2],S_OPT_2);TEXT(p,l[3],S_OPT_3);
     TEXT(p,h265_labels[4],S_OPT_4);
     TEXT(p,reset_text,S_RESET);
@@ -326,18 +527,30 @@ __attribute__((noinline)) static void row_texts(u64 p) {
     else if(m==M_PRORES)q=prores_labels[v.prores&3u];
     else if(m==M_H265)q=h265_labels[v.h265<5u?v.h265:0u];
     else if(m==M_NRAW)q=nraw_labels[nraw_tier()&3u];
+#ifdef Z63_PRRAW
+    else if(m==M_PRRAW)q=prraw_labels[prraw_normal()];
+#endif
     TEXT(p,q,S_Q_VALUE);
     TEXT(p,t_desqueeze,S_DQ_LABEL);
     TEXT(p,!live(p,G7)?off_text:!ok?cfg_error:dq_labels[v.desqueeze&7u],S_DQ_VALUE);
     TEXT(p,t_log,S_LG_LABEL);
     TEXT(p,!live(p,G8)?off_text:!ok?cfg_error:lg_labels[v.log_colour<3u?v.log_colour:0u],S_LG_VALUE);
 }
+#ifdef Z63_TARGET_C200
+static void bind_row(void *window,u32 item,u32 label_slot,u32 slot,u32 disabled) {
+    void *w=stock_row_value(window,item,VALUE_WIDGET);
+    if(w)stock_text_bind(w,slot);
+    void *row=stock_widget_find(item,(u8 *)window+0x18);
+    if(row) {stock_text_bind(row,label_slot);stock_row_enable(row,disabled);}
+}
+#else
 static void bind_row(void *window,u32 item,u32 slot,u32 disabled) {
     void *w=stock_row_value(window,item,VALUE_WIDGET);
     if(w)stock_text_bind(w,slot);
     void *row=stock_widget_find(item,(u8 *)window+0x18);
     if(row)stock_row_enable(row,disabled);
 }
+#endif
 
 /* ---- handler words ---- */
 /* Entry 0xA028F55E0: the texts (LIVE or DRAINING), then the stock entry. */
@@ -351,10 +564,37 @@ u64 z63_g2_video_entry(void *window) {
 void z63h_video_refresh_g2(u64 page,u32 phase,void *window) {
     (void)phase;
     row_texts(page);
+#ifdef Z63_TARGET_C200
+    bind_row(window,ITEM_VIDEO,S_Q_LABEL,S_Q_VALUE,0u);
+    bind_row(window,ITEM_DESQ,S_DQ_LABEL,S_DQ_VALUE,live(page,G7)?0u:1u);
+    bind_row(window,ITEM_LOG,S_LG_LABEL,S_LG_VALUE,live(page,G8)?0u:1u);
+#else
     bind_row(window,ITEM_VIDEO,S_Q_VALUE,0u);
     bind_row(window,ITEM_DESQ,S_DQ_VALUE,live(page,G7)?0u:1u);
     bind_row(window,ITEM_LOG,S_LG_VALUE,live(page,G8)?0u:1u);
+#endif
 }
+#ifdef Z63_TARGET_C200
+__attribute__((noinline)) static void probe_texts(u64 p) {
+    u32 pm=live(p,G15)?(z63g_acq32(p+Z63_STATE_G15)&3u):0u;
+    TEXT(p,t_prb_title,S_PRB_LABEL);
+    TEXT(p,prb_vals[pm],S_PRB_VALUE);
+}
+u64 z63_g2_setup_entry(void *window) {
+    u64 p=z63g_page();
+    if(p&&z63g_phase(p,G2))probe_texts(p);
+    return stock_setup_entry(window);
+}
+u64 z63_g2_setup_refresh(void *window) {
+    u64 p=z63g_page();
+    u64 r=stock_setup_refresh(window);
+    if(p&&z63g_phase(p,G2)) {
+        probe_texts(p);
+        bind_row(window,ITEM_PROBE_MENU,S_PRB_LABEL,S_PRB_VALUE,live(p,G15)?0u:1u);
+    }
+    return r;
+}
+#endif
 /* Sub-page entry 0xA028F5928: a G2 page (descriptor items on one of G2's tables) in LIVE or
  * DRAINING; any other page, or any other phase, the stock entry. The title, cursor and mark
  * only: stock has already built the option rows from their text slots when it calls this
@@ -365,17 +605,48 @@ u64 z63_g2_sub_entry(void *window) {
     if(pg==PG_NONE)return stock_sub_entry(window);
     struct z63_feature_settings v;
     u32 ok=stored(&v),id;
+#ifdef Z63_TARGET_C200
+    if(pg==PG_PRB) {
+        TEXT(p,t_prb_title,S_TITLE);
+        id=ids_prb[live(p,G15)?(z63g_acq32(p+Z63_STATE_G15)&3u):0u];
+    } else
+#endif
+#ifdef Z63_BL_OPTIN_ROW
+    if(pg==PG_OPTIN) {
+#ifdef Z63_TARGET_C200
+        TEXT(p,t_bl_title,S_TITLE);
+#else
+        stock_text_store(t_bl_title,S_TITLE,3u);
+#endif
+        id=ids_optin[ok?z63_settings_optin(z63g_acq32(Z63S_WORD)):0u];
+    } else
+#endif
     if(pg==PG_DQ) {
+#ifdef Z63_TARGET_C200
+        TEXT(p,t_desqueeze,S_TITLE);
+#else
         stock_text_store(t_desqueeze,S_TITLE,3u);
+#endif
         id=ids_dq[ok?v.desqueeze&7u:0u];
     } else if(pg==PG_LG) {
+#ifdef Z63_TARGET_C200
+        TEXT(p,t_log,S_TITLE);
+#else
         stock_text_store(t_log,S_TITLE,3u);
+#endif
         id=ids_lg[ok&&v.log_colour<3u?v.log_colour:0u];
     } else {
         u32 m=pg==PG_RESET?M_NONE:mode(p);
+#ifdef Z63_TARGET_C200
+        TEXT(p,quality_title(m),S_TITLE);
+#else
         stock_text_store(quality_title(m),S_TITLE,3u);
+#endif
         id=m==M_PRORES&&ok?ids_quality[v.prores&3u]:m==M_H265&&ok?ids_quality[v.h265<5u?v.h265:0u]:
            m==M_NRAW?ids_quality[nraw_tier()&3u]:m==M_NONE?ITEM_RESET:ids_quality[0];
+#ifdef Z63_PRRAW
+        if(m==M_PRRAW)id=ids_qc[ok?prraw_normal():0u];
+#endif
     }
     void *title=stock_widget_find(TITLE_WIDGET,(u8 *)window+0x18);
     if(title) {stock_text_bind(title,S_TITLE);stock_widget_show(title,1u);}
@@ -407,6 +678,10 @@ void z63_g2_open_quality(struct nav *n) {
     u64 p=z63g_page();
     u32 live2=p&&z63g_phase(p,G2)?1u:0u,m=live2?mode(p):M_NONE;
     u64 el=(u64)(uintptr_t)g2_elements;
+#ifdef Z63_PRRAW
+    if(m==M_PRRAW)descriptor(el,ITEMS_QC,(u64)(uintptr_t)g2_events_qc,3u);
+    else
+#endif
     if(m==M_H265)descriptor(el,ITEMS_QB,(u64)(uintptr_t)g2_events_qb,6u);
     else if(m==M_NONE)descriptor(el,ITEMS_RESET,(u64)(uintptr_t)&g2_events_qa[4],1u);
     else descriptor(el,ITEMS_QA,(u64)(uintptr_t)g2_events_qa,5u);
@@ -432,6 +707,18 @@ u32 z63_g2_guard_desqueeze(void){u64 p=z63g_page();return live(p,G7);}
 u32 z63_g2_guard_desqueeze_parent(void){u64 p=z63g_page();return live(p,G7)&&stock_parent_guard();}
 u32 z63_g2_guard_log(void){u64 p=z63g_page();return live(p,G8);}
 u32 z63_g2_guard_log_parent(void){u64 p=z63g_page();return live(p,G8)&&stock_parent_guard();}
+#ifdef Z63_TARGET_C200
+void z63_g2_open_probe(struct nav *n) {
+    (void)n;
+    u64 p=z63g_page();
+    descriptor((u64)(uintptr_t)g2_elements,ITEMS_PRB,(u64)(uintptr_t)g2_events_prb,4u);
+    if(!p||!z63g_phase(p,G2))return;
+    TEXT(p,prb_opts[0],S_PRB_0);TEXT(p,prb_opts[1],S_PRB_1);
+    TEXT(p,prb_opts[2],S_PRB_2);TEXT(p,prb_opts[3],S_PRB_3);
+}
+u32 z63_g2_guard_probe(void){u64 p=z63g_page();return live(p,G15);}
+u32 z63_g2_guard_probe_parent(void){u64 p=z63g_page();return live(p,G15)&&stock_parent_guard();}
+#endif
 
 /* The row picked on a G2 page: the window is on the sub-page, the descriptor holds `items` with
  * `count` rows, and the row under the cursor carries the expected item id. ~0u otherwise. */
@@ -456,10 +743,24 @@ __attribute__((noinline)) static u32 save_field(u64 p,u32 owner,u32 field,u32 va
     else if(field==1u)v.h265=value;
     else if(field==2u)v.nraw=value;
     else if(field==3u)v.desqueeze=value;
+#ifdef Z63_PRRAW
+    else if(field==4u)v.log_colour=value;
+#ifdef Z63_BL_OPTIN_ROW
+    if(!(field==6u?z63_settings_encode_optin(old,&v,value,&next):
+         field==5u?z63_settings_encode_prraw(old,&v,value,&next):z63_settings_encode(old,&v,&next)))return PICK_FAILED;
+#else
+    if(!(field==5u?z63_settings_encode_prraw(old,&v,value,&next):z63_settings_encode(old,&v,&next)))return PICK_FAILED;
+#endif
+#else
     else v.log_colour=value;
     if(!z63_settings_encode(old,&v,&next))return PICK_FAILED;
+#endif
     if(field==2u) {                              /* an explicit N-RAW tier makes the record v3 */
+#ifdef Z63_BL_OPTIN
+        u32 payload=((next>>8)&0x1fffu)|(Z63_MARK_OPTIN((next>>8)&0xe000u)?0xe000u:0xc000u);
+#else
         u32 payload=((next>>8)&0x1fffu)|0xc000u;  /* the check term (open-gate binding) is kept */
+#endif
         next=(next&255u)|payload<<8|(settings_crc(payload)^settings_term(next))<<24;
     }
     return z63s_commit(p,owner,old,next)==Z63S_SAVED?PICK_SAVED:PICK_FAILED;
@@ -474,6 +775,12 @@ static void outcome(u64 p,u32 r,u32 slot) {
 #define SAVE(owner,field,row) ((owner)<<16|(field)<<8|(row))
 __attribute__((noinline)) static u32 pick_quality(u64 p,struct nav *n) {
     u32 m=mode(p),row=m==M_H265?picked(n,ITEMS_QB,6u,ids_quality):m!=M_NONE?picked(n,ITEMS_QA,5u,ids_quality):~0u;
+#ifdef Z63_PRRAW
+    if(m==M_PRRAW) {
+        row=picked(n,ITEMS_QC,3u,ids_qc);
+        return row<2u?SAVE(G4,5u,row):PICK_NONE;
+    }
+#endif
     if(row>=(m==M_H265?5u:4u))return PICK_NONE;
     if(m==M_PRORES)return SAVE(G4,0u,row);
     if(m==M_H265)return SAVE(G5,1u,row);
@@ -489,14 +796,16 @@ void z63_g2_pick_quality(struct nav *n) {
     if(r>>16)r=save_field(p,r>>16,(r>>8)&255u,r&255u);
     outcome(p,r,S_Q_VALUE);
 }
-/* "Reset patch settings": bits 8-31 cleared through the same save; Nikon's low byte
- * kept. A record the decoder does not accept (foreign) is left alone. */
+/* "Reset patch settings": bits 8-31 cleared through the same save; Nikon's low byte kept.
+ * Item 1 (f54e9aa): always allow clearing Z63_RECORD_FOREIGN (CFG error). */
 __attribute__((noinline)) static u32 pick_reset(u64 p,struct nav *n) {
-    if(picked(n,ITEMS_RESET,1u,&ids_quality[5])!=0u&&picked(n,ITEMS_QA,5u,ids_reset_qa)!=4u&&picked(n,ITEMS_QB,6u,ids_reset_qb)!=5u)
+    if(picked(n,ITEMS_RESET,1u,&ids_quality[5])!=0u&&picked(n,ITEMS_QA,5u,ids_reset_qa)!=4u&&picked(n,ITEMS_QB,6u,ids_reset_qb)!=5u
+#ifdef Z63_PRRAW
+       &&picked(n,ITEMS_QC,3u,ids_reset_qc)!=2u
+#endif
+      )
         return PICK_NONE;
     u32 old=z63g_acq32(Z63S_WORD);
-    struct z63_feature_settings v;
-    if(z63_settings_decode(old,&v)==Z63_RECORD_FOREIGN)return PICK_FAILED;
     if(!(old>>8))return PICK_SAVED;              /* already clear: nothing to save, values shown again */
     return z63s_commit(p,G2,old,old&255u)==Z63S_SAVED?PICK_SAVED:PICK_FAILED;
 }
@@ -505,6 +814,24 @@ void z63_g2_pick_reset(struct nav *n) {
     if(!p||z63g_phase(p,G2)!=Z63_LIVE)return;
     outcome(p,pick_reset(p,n),S_Q_VALUE);
 }
+#ifdef Z63_TARGET_C200
+void z63_g2_pick_probe(struct nav *n) {
+    u64 p=z63g_page();
+    if(!p||z63g_phase(p,G2)!=Z63_LIVE||!live(p,G15))return;
+    u32 row=picked(n,ITEMS_PRB,4u,ids_prb);
+    if(row>=4u)return;
+    u64 st_addr=p+Z63_STATE_G15;
+#pragma clang loop unroll(full)
+    for(u32 k=0u;k<4u;k++) {
+        u32 cur=z63g_acq32(st_addr);
+        u32 seq=(cur>>2)&3u;
+        if(row==1u)seq=(seq+1u)&3u;
+        u32 nxt=(cur&~0xfu)|(seq<<2)|row;
+        if(z63g_cas32(st_addr,cur,nxt))break;
+    }
+    probe_texts(p);
+}
+#endif
 void z63_g2_pick_desqueeze(struct nav *n) {
     u64 p=z63g_page();
     if(!p||z63g_phase(p,G2)!=Z63_LIVE||!live(p,G7))return;
@@ -520,6 +847,80 @@ void z63_g2_pick_log(struct nav *n) {
     outcome(p,save_field(p,G8,4u,row),S_LG_VALUE);
 }
 
+#ifdef Z63_BL_OPTIN_ROW
+/* ---- the stills black level opt-in row ---- */
+__attribute__((noinline)) static void optin_label(u64 p) {
+    u32 w=z63g_acq32(Z63S_WORD);
+    struct z63_feature_settings v;
+    u32 ok=z63_settings_decode(w,&v)!=Z63_RECORD_FOREIGN&&!z63g_acq32(p+Z63S_FATAL);
+    TEXT(p,!ok?t_bl_cfg:z63_settings_optin(w)?t_bl_on:t_bl_off,S_BL_LABEL);
+}
+static u32 cs_ready(u64 p) {
+    return live(p,G2)&&live(p,G13)&&z63g_ld64(CS_PAGE+0x18u)==(u64)(uintptr_t)z63_g2_cs_events&&
+           z63g_ld64(CS_HANDLERS+8u)==FN(z63_g2_cs_leave)&&*(volatile const u16 *)(uintptr_t)CS_ADDABLE==0u;
+}
+static u32 cs_window(void *window) {
+    u64 w=(u64)(uintptr_t)window;
+    return w&&z63g_ld64(w+0x50u)==CS_PAGE&&z63g_ld64(CS_PAGE+0x10u)==CS_ROWS&&
+           *(volatile const u16 *)(uintptr_t)(CS_PAGE+0x20u)==CS_COUNT&&z63g_ld32(CS_ROWS+CS_ROW*44u+24u)==CS_ID;
+}
+#ifdef Z63_TARGET_C200
+#define CS_SLOT_TYPE 4u        /* UTF-16LE text slot (matches stock_text_store 0x404068F0) */
+#else
+#define CS_SLOT_TYPE 3u        /* ASCII text slot */
+#endif
+__attribute__((noinline)) static u32 cs_label(u64 p,void *window) {
+    optin_label(p);
+    u64 r=(u64)(uintptr_t)stock_widget_find(CS_ID,(u8 *)window+0x18);
+    if(!r||z63g_ld64(r+0x58u)!=CS_ROW_CLASS)return 0u;
+    u32 t=z63g_ld32(r+0xcu),v=z63g_ld32(r+8u);
+    if(t==CS_SLOT_TYPE&&v==S_BL_LABEL)return 1u;
+    if(t!=2u||v!=CS_STOCK_LABEL)return 0u;
+    stock_widget_clear((void *)(uintptr_t)r);
+    return stock_widget_value((void *)(uintptr_t)r,CS_SLOT_TYPE,S_BL_LABEL)&1u;
+}
+u64 z63_g2_cs_show(void *window,u64 index,u64 state) {
+    u64 p=z63g_page();
+    if((u32)state==1u&&(u32)index==CS_ROW&&cs_ready(p)&&cs_window(window)&&cs_label(p,window))state=0;
+    return stock_cs_row_state(window,index,state);
+}
+void *z63_g2_cs_value(void *window,u32 id,u32 widget) {
+    u64 p=z63g_page();
+    if(id==CS_ID&&widget==CS_VALUE_W&&cs_ready(p)&&cs_window(window)&&
+       *(volatile const u8 *)(uintptr_t)(CS_HIDDEN+CS_ID-CS_HIDDEN_BASE)==0u) {
+        (void)cs_label(p,window);
+        return 0;
+    }
+    return stock_row_value(window,id,widget);
+}
+u64 z63_g2_cs_leave(void *window) {
+    (void)z63g_page();
+    u64 r=stock_cs_leave(window);
+    u64 w=(u64)(uintptr_t)window;
+    if(cs_window(window)&&(u32)*(volatile const u16 *)(uintptr_t)(w+0x32u)+(u32)*(volatile const u16 *)(uintptr_t)(w+0x58u)==CS_ROW)
+        stock_cs_offset(CS_GROUP,CS_ROW-1u-CS_FIRST);
+    return r;
+}
+u32 z63_g2_guard_optin(void){u64 p=z63g_page();return cs_ready(p);}
+u32 z63_g2_guard_optin_parent(void){u64 p=z63g_page();return cs_ready(p)&&stock_parent_guard();}
+void z63_g2_open_optin(struct nav *n) {
+    (void)n;
+    u64 p=z63g_page();
+    descriptor((u64)(uintptr_t)g2_elements,ITEMS_OPTIN,(u64)(uintptr_t)g2_events_optin,2u);
+    if(!p||!z63g_phase(p,G2))return;
+    TEXT(p,off_text,S_BL_0);TEXT(p,t_on,S_BL_1);
+}
+void z63_g2_pick_optin(struct nav *n) {
+    u64 p=z63g_page();
+    if(!p||z63g_phase(p,G2)!=Z63_LIVE||z63g_phase(p,G13)!=Z63_LIVE)return;
+    u32 row=picked(n,ITEMS_OPTIN,2u,ids_optin);
+    if(row>=2u)return;
+    u32 r=save_field(p,G13,6u,row);
+    if(r==PICK_FAILED)TEXT(p,t_bl_failed,S_BL_LABEL);
+    else optin_label(p);
+}
+#endif
+
 /* ---- the save-result observer (record 0x41003A7C) ---- */
 /* The worker's save call, made exactly once with its argument; the result is recorded in the
  * save block only for the generation of a save G2 admitted (save_api.h). Returned unchanged. */
@@ -530,3 +931,18 @@ u32 z63_g2_save_result(u32 mode_) {
     z63s_observe_end(p,generation,result);
     return result;
 }
+#ifdef Z63_TARGET_C200
+/* Focus Peaking menu unlock (C2.00 0x40516760 bl 0x40409F74, 0x4051676C bl 0x404057A8):
+ * when G2 is LIVE, pass on=1 instead of stock 0 so focus peaking stays visible & enabled
+ * in restricted video modes; in PASS/DRAINING or after disarm, stock w1=0 is preserved. */
+void z63_g2_peak_show(void *widget,u32 on) {
+    u64 p=z63g_page();
+    if(p&&z63g_phase(p,G2)==Z63_LIVE)on=1u;
+    stock_widget_show(widget,on);
+}
+void z63_g2_peak_enable(void *widget,u32 on) {
+    u64 p=z63g_page();
+    if(p&&z63g_phase(p,G2)==Z63_LIVE)on=1u;
+    stock_peak_enable(widget,on);
+}
+#endif
