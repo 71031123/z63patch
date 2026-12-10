@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 """Verify that every Simplified Chinese UI string injected for Z6III C2.00 uses
 only characters present in either the external full Chinese HIF font
 (ZH_FULL.HIF, 6,897 glyphs) or stock Z6III C2.00's native Simplified Chinese UI

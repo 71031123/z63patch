@@ -84,7 +84,7 @@ static inline u32 og_pb_ld8(u64 a){return *(volatile const u8 *)(uintptr_t)a;}
 /* The active sizes an open-gate file reports (its information record, the film getters). */
 static inline u32 og_pb_active(u32 w,u32 h){return w==6048u&&h==4032u?6u:w==4032u&&h==2688u?4u:0u;}
 #ifdef Z63_TARGET_C200
-static inline u32 og_pb_active_h265(u32 w,u32 h){return w==3840u&&h==2560u?2u:0u;}
+static inline u32 og_pb_active_h265(u32 w,u32 h){return w==3840u&&h==2560u?2u:(w==4800u&&h==3200u?7u:0u);}
 #endif
 
 /* 6 or 4 when the file with this id is an open-gate N-RAW file (or 2 for H.265 3840x2560 on C2.00),
@@ -133,7 +133,9 @@ static void og_pb_put_latch(u64 p,u64 v) {
 static u32 og_pb_is_h265_og(u64 p) {
     if(!p||!z63g_phase(p,G10))return 0;
     u64 l=__atomic_load_n((const u64 *)(uintptr_t)(p+Z63_STATE_G10+OG_PB_LATCH),__ATOMIC_ACQUIRE);
-    return ((l>>32)&1u)&&(((l>>40)&0xffu)==2u)&&(u32)l==z63g_ld32(OG_PB_CURRENT)&&og_pb_ld8(OG_PB_CURRENT+0x14u);
+    u32 k=(u32)((l>>40)&0xffu);
+    if(((l>>32)&1u)&&(k==2u||k==7u)&&(u32)l==z63g_ld32(OG_PB_CURRENT)&&og_pb_ld8(OG_PB_CURRENT+0x14u))return k;
+    return 0;
 }
 #endif
 
@@ -147,6 +149,8 @@ u64 g10_pb_setup(OG_ARGS) {
         volatile u32 *obj=(volatile u32 *)(uintptr_t)a1;
         if(obj[2]==1u&&obj[4]==0xbu&&og_pb_ld16(a1+0xcu)==3840u&&og_pb_ld16(a1+0xeu)==2560u)
             obj[4]=2u;
+        else if(obj[2]==1u&&obj[4]==0xbu&&og_pb_ld16(a1+0xcu)==4800u&&og_pb_ld16(a1+0xeu)==3200u)
+            obj[4]=0u;
     }
 #endif
     return r;
@@ -156,13 +160,21 @@ u64 g10_pb_setup(OG_ARGS) {
 u64 g10_pb_dims(OG_ARGS) {
     u64 p=z63g_page();
     u64 r=stock_og_pb_dims(OG_PASS);
-    if(og_pb_is_h265_og(p)&&og_pb_ld16(0xa032e447cull)==3840u&&og_pb_ld16(0xa032e447eull)==2160u)
+    u32 hk=og_pb_is_h265_og(p);
+    if(hk==2u&&og_pb_ld16(0xa032e447cull)==3840u&&og_pb_ld16(0xa032e447eull)==2160u)
         *(volatile u16 *)(uintptr_t)0xa032e447eull=2560u;
+    else if(hk==7u&&og_pb_ld16(0xa032e447cull)==5376u&&og_pb_ld16(0xa032e447eull)==3024u) {
+        *(volatile u16 *)(uintptr_t)0xa032e447cull=4800u;
+        *(volatile u16 *)(uintptr_t)0xa032e447eull=3200u;
+    }
     return r;
 }
 u64 g10_pb_rescase(OG_ARGS) {
     u64 p=z63g_page();
-    if(p&&z63g_phase(p,G10)&&(u32)a0==3840u&&(u32)a1==2560u)return 2u;
+    if(p&&z63g_phase(p,G10)) {
+        if((u32)a0==3840u&&(u32)a1==2560u)return 2u;
+        if((u32)a0==4800u&&(u32)a1==3200u)return 0u;
+    }
     return stock_og_pb_rescase(OG_PASS);
 }
 #endif
@@ -201,7 +213,7 @@ __attribute__((used,noinline)) struct og_pb_pair g10_pb_film_c(u64 record,u64 re
         out.x19=(height&~0xffffull)|(k==6u?3402u:2268u);
     } else if(hk&&(fk==2u||fk==3u)) {
         out.x0=0;
-        out.x19=(height&~0xffffull)|2160u;
+        out.x19=(height&~0xffffull)|(hk==7u?3024u:2160u);
     }
     return out;
 #else

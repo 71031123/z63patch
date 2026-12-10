@@ -164,13 +164,14 @@ u64 g10_nctg_height(OG_ARGS) {
     if(ph&&a0&&a1){flag=rb8(a0+0xec);mode=z63g_ld32(a0+0xc);}
     u64 result=stock_og_nctg_height(OG_PASS);
 #ifdef Z63_TARGET_C200
-    if(!ph||!a0||!a1||flag||(u32)result!=1u||(mode!=6u&&mode!=4u&&mode!=2u))return result;
+    if(!ph||!a0||!a1||flag||(u32)result!=1u||(mode!=6u&&mode!=4u&&mode!=2u&&mode!=7u))return result;
     u32 k=og_rec_kind(p);
     if(!k)return result;
     u32 done=0;
     if(k==6u&&mode==6u&&og_ld16(a1+0xa6)==3402u){*(volatile u16 *)(uintptr_t)(a1+0xa6)=4032;done=6;}
     else if(k==4u&&mode==4u&&og_ld16(a1+0xa6)==2268u){*(volatile u16 *)(uintptr_t)(a1+0xa6)=2688;done=4;}
     else if(k==2u&&mode==2u&&og_ld16(a1+0xa6)==2160u){*(volatile u16 *)(uintptr_t)(a1+0xa6)=2560;done=2;}
+    else if(k==7u&&mode==7u&&og_ld16(a1+0xa6)==3024u){*(volatile u16 *)(uintptr_t)(a1+0xa6)=3200;done=7;}
 #else
     if(!ph||!a0||!a1||flag||(u32)result!=1u||(mode!=6u&&mode!=4u))return result;
     u32 k=og_rec_kind(p);
@@ -266,8 +267,12 @@ u64 g10_mov_dims(OG_ARGS) {
     u32 ph=p?z63g_phase(p,G10):0;
     u64 result=stock_og_mov_dims(OG_PASS);
     if(!ph||!a0||(u32)result==3u)return result;
-    if(og_rec_kind(p)==2u&&z63g_ld32(a0+0x518u)==3840u&&z63g_ld32(a0+0x51cu)==2160u) {
+    u32 rk=og_rec_kind(p);
+    if(rk==2u&&z63g_ld32(a0+0x518u)==3840u&&z63g_ld32(a0+0x51cu)==2160u) {
         *(volatile u32 *)(uintptr_t)(a0+0x51cu)=2560u;
+    } else if(rk==7u&&z63g_ld32(a0+0x518u)==5376u&&z63g_ld32(a0+0x51cu)==3024u) {
+        *(volatile u32 *)(uintptr_t)(a0+0x518u)=4800u;
+        *(volatile u32 *)(uintptr_t)(a0+0x51cu)=3200u;
     }
     return result;
 }

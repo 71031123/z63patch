@@ -68,7 +68,9 @@ static inline uint32_t z63_og_bind_find(uint32_t d) {
 #define Z63_OG_HEVC_NONE 5u
 #define Z63_OG_HEVC_TEN_TERM 0x100u   /* encoder argument only: term | this = write the 10-bit form */
 static inline uint32_t z63_og_hevc_index(uint32_t size,uint32_t rate) {
-    return size==2u&&rate>=4u&&rate<=8u?rate-4u:Z63_OG_HEVC_NONE;
+    if(size==2u&&rate>=4u&&rate<=8u)return rate-4u;
+    if(size==7u&&rate>=6u&&rate<=8u)return rate-4u;
+    return Z63_OG_HEVC_NONE;
 }
 static inline uint32_t z63_og_hevc_term(uint32_t j) {
     return j<5u?(uint32_t)(Z63_OG_HEVC_TERMS>>(8u*j))&255u:0u;

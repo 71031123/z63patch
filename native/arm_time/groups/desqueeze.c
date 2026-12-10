@@ -81,7 +81,11 @@ typedef uint8_t u8;typedef uint16_t u16;typedef uint32_t u32;typedef uint64_t u6
 #define PIPE_CLASS    0xa03d42108ull  /* live-view pipeline class (0x410538FC) */
 #endif
 #define G7_MOVIE_CLASSES (1u<<6|1u<<7|1u<<8|1u<<9|1u<<10|1u<<11)  /* the movie path of 0x410538FC */
+#ifdef Z63_TARGET_C200
+#define G7_PHOTO_CLASSES (1u<<5|1u<<12|1u<<13|1u<<14)             /* photo LV (incl. silent), still capture */
+#else
 #define G7_PHOTO_CLASSES (1u<<5|1u<<12)                           /* photo live view, still capture */
+#endif
 #ifdef Z63_TARGET_C200
 #define GLOBAL_WINDOW 0xa03d71e70ull  /* the global view record's rectangle (C2.00) */
 #define GUI_LV        0xa03390d80ull  /* the GUI's copy of the live-view window (C2.00) */
@@ -190,13 +194,22 @@ static u32 g7_og_latched(u64 p){
     if(!z63g_phase(p,G10))return 0;
     u32 k=z63g_peer_state(p,Z63_STATE_G10)[1];
 #ifdef Z63_TARGET_C200
-    return k==6u||k==4u||k==2u;
+    return k==6u||k==4u||k==2u||k==7u;
 #else
     return k==6u||k==4u;
 #endif
 }
 #define G7_ROWS_169_Y0 54u    /* stock 16:9 movie window rows (class 1, output 0, GUI 1024 x 682) */
 #define G7_ROWS_169_Y1 630u
+#ifdef Z63_TARGET_C200
+/* In H.265 Open Gate (k==2 or k==7), stock standby LV runs sensor in 16:9 1/3 vertical binning
+ * (6064x1140 at OG_REC6+2 = 0xA0298ECA2) until REC switches to full 6064x4040. */
+static inline u32 g7_h265_lv1140(u64 p){
+    if(!z63g_phase(p,G10))return 0;
+    u32 k=z63g_peer_state(p,Z63_STATE_G10)[1];
+    return (k==2u||k==7u)&&(*(volatile const u16 *)(uintptr_t)0xa0298eca2ull)==1140u;
+}
+#endif
 /* Open gate for the window and mask adapters: the coming plan at a menu-close pass (when
  * readiness is 1, matching g10_replan), else g7_og. */
 static u32 g7_og_pass(u64 p,u32 menu){
@@ -257,7 +270,12 @@ u64 g7_view_window(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7){
         if(menu)e=z63g_acq32(G7_STORED);
         /* Open gate (R-PLAY-2): the movie window is the 3:2 rows 0..682 before the ratio; the
          * recorded native rows stay the stock ones read above, as the old layout recorded them. */
+#ifdef Z63_TARGET_C200
+        u32 lv1140=movie&&!menu&&g7_h265_lv1140(p);
+        u32 og=movie&&g7_og_pass(p,menu)&&!lv1140,full=(u32)a0==0&&w->x0==0&&w->x1==1024;
+#else
         u32 og=movie&&g7_og_pass(p,menu),full=(u32)a0==0&&w->x0==0&&w->x1==1024;
+#endif
         if(movie&&!og&&(u32)a0==0&&(u32)a1==0&&z63g_ld32(G7_READINESS)!=1u&&!g7_og_latched(p)) {
             /* Lever to photo (emulator: pipe 2/7 still, readiness 1 then 0): stock
              * already draws the photo window, class 0 (3:2 aspect from the dims query) with rows
@@ -270,13 +288,14 @@ u64 g7_view_window(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7){
         }
         if(og&&full&&(u32)a1<=1&&w->y1>w->y0&&w->y1<=682) {
             w->y0=0;w->y1=682;
-        } else if(movie&&menu&&z63g_ld32(G7_READINESS)==1u&&full&&(u32)a1<=1u&&w->y0==0&&w->y1==682&&g7_og_latched(p)) {
-            /* Lowering at the menu-close pass (emulator: regular pick or H.265 after 3:2):
-             * stock's window follows G10's readers, which still hold the open-gate latch at this
-             * pass (readiness 1): its class helper 0x40F1DF90 takes the aspect from the dims query
-             * 0x4105A6A0 (3:2 -> class 0) and the window reads 0..682; the coming plan is the stock 16:9 one, whose
-             * window is 54..630 (every non-open-gate pass of that run, and the no-card close where
-             * the readers were already stock). Recorded as the native rows too. */
+        } else if(movie&&(
+#ifdef Z63_TARGET_C200
+                  lv1140||
+#endif
+                  (menu&&z63g_ld32(G7_READINESS)==1u))&&full&&(u32)a1<=1u&&w->y0==0&&w->y1==682&&g7_og_latched(p)) {
+            /* Lowering at the menu-close pass (or H.265 1140-line 16:9 standby LV):
+             * stock's window reads 0..682 from 3:2 dims; clamp to 16:9 (54..630) so standby LV
+             * is never vertically stretched. Recorded as the native rows too. */
             w->y0=G7_ROWS_169_Y0;w->y1=G7_ROWS_169_Y1;
             native=G7_ROWS_169_Y0|G7_ROWS_169_Y1<<16;
         }
@@ -304,7 +323,11 @@ struct g7_pair z63_g7_mask_c(u64 a0,u64 a1,u64 a2,u64 x22){
     if(e) {
         u32 menu=g7_menu_pass(p);
         if(menu)e=z63g_acq32(G7_STORED);
-        u32 mask=(u32)x22,wanted=g7_wanted(g7_view(p,1),e)|(g7_og_pass(p,menu)?8u:0u),recorded=ST32(p,8);
+        u32 mask=(u32)x22,ogm=g7_og_pass(p,menu);
+#ifdef Z63_TARGET_C200
+        if(!menu&&g7_h265_lv1140(p))ogm=0;
+#endif
+        u32 wanted=g7_wanted(g7_view(p,1),e)|(ogm?8u:0u),recorded=ST32(p,8);
         if(recorded!=wanted+1) {
             ST32(p,8)=wanted+1;
             /* Movie-view arming (design 3.5): "never recorded" counts as stock, so the first pass

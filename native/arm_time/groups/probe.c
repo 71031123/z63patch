@@ -100,10 +100,20 @@ struct g15_ext {
 _Static_assert(sizeof(struct g15_ext) <= 4096u, "g15_ext must fit in 4 KiB page");
 
 /* ---- ASSET strings (kept out of code slot) ---- */
+#ifndef Z63_CARD_SLOT
+#define Z63_CARD_SLOT 0
+#endif
+#if Z63_CARD_SLOT == 1
+ASSET static const char s_path_snap[]  = "B:\\Z63SNAP.TXT";
+ASSET static const char s_path_trace[] = "B:\\Z63TRACE.TXT";
+ASSET static const char s_path_diff[]  = "B:\\Z63DIFF.TXT";
+ASSET static const char s_path_cfg[]   = "B:\\Z63PROBE.CFG";
+#else
 ASSET static const char s_path_snap[]  = "A:\\Z63SNAP.TXT";
 ASSET static const char s_path_trace[] = "A:\\Z63TRACE.TXT";
 ASSET static const char s_path_diff[]  = "A:\\Z63DIFF.TXT";
 ASSET static const char s_path_cfg[]   = "A:\\Z63PROBE.CFG";
+#endif
 ASSET static const char s_trc_hdr[]    = "=== Z63TRACE v2 START ===\n";
 ASSET static const char s_snap_pfx[]   = "Z63SNAP #";
 ASSET static const char s_diff_hdr[]   = "=== Z63DIFF v2 BASELINE ";

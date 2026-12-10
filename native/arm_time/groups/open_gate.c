@@ -182,7 +182,7 @@ static inline __attribute__((always_inline)) u32 og_plan_kind_i(u64 p) {
     if(z63g_ld32(OG_MOVIE_WORD)!=1u&&!(og_st(p)[OG_MPLAN]&&og_running_movie()))return 0;
     u32 k=og_st(p)[OG_KIND];
 #ifdef Z63_TARGET_C200
-    return k==6u||k==4u||k==2u?k:0u;
+    return k==6u||k==4u||k==2u||k==7u?k:0u;
 #else
     return k==6u||k==4u?k:0u;
 #endif
@@ -203,8 +203,8 @@ static void og_latch(u64 p,u32 k,u32 m) {
     if(!m)og_mode(p,0);
     og_put8(p,OG_KIND,k);
 #ifdef Z63_TARGET_C200
-    og_put16(p,OG_ROWS,(k==6u||k==2u)?4040u:k==4u?2692u:0u);
-    og_put16(p,OG_WIDTH,k==6u?6060u:k==2u?6064u:k==4u?4040u:0u);
+    og_put16(p,OG_ROWS,(k==6u||k==2u||k==7u)?4040u:k==4u?2692u:0u);
+    og_put16(p,OG_WIDTH,k==6u?6060u:(k==2u||k==7u)?6064u:k==4u?4040u:0u);
 #else
     og_put16(p,OG_ROWS,k==6u?4040u:k==4u?2692u:0u);
     og_put16(p,OG_WIDTH,k==6u?6060u:k==4u?4040u:0u);
@@ -223,60 +223,101 @@ static u32 og_swap(u64 a,u32 stock,u32 open,u32 on) {
     return og_ld16(a)==want?0u:1u;
 }
 #ifdef Z63_TARGET_C200
-static u32 og_swap32(u64 a,u32 stock,u32 open,u32 on) {
-    u32 want=on?open:stock,other=on?stock:open,v=z63g_ld32(a);
+/* flags: bits 0..2 = k (0/2/4/6), bit 3 = unsync (1=restore to stock, 0=sync to k).
+ * mask: bitmask of k values that enable open (bit0=any k!=0, bit2=k==2, bit4=k==4, bit6=k==6). */
+static __attribute__((noinline)) u32 og_sw16(u64 a,u32 stock,u32 open,u32 mask,u32 flags) {
+    if(flags&8u) {
+        u32 v=og_ld16(a);
+        if(v==stock)return 0;
+        if(v!=open)return 2;
+        return og_cas16(a,open,stock)?0u:1u;
+    }
+    u32 k=flags&7u,on=k&&((mask&1u)||((mask>>k)&1u));
+    return og_swap(a,stock,open,on);
+}
+static __attribute__((noinline)) u32 og_sw32(u64 a,u32 stock,u32 open,u32 flags) {
+    u32 v=z63g_ld32(a);
+    if(flags&8u) {
+        if(v==stock)return 0;
+        if(v!=open)return 2;
+        return z63g_cas32(a,open,stock)?0u:1u;
+    }
+    u32 on=(flags&7u)==2u,want=on?open:stock,other=on?stock:open;
     if(v==want)return 0;
     if(v==other&&z63g_cas32(a,other,want))return 0;
     return z63g_ld32(a)==want?0u:1u;
+}
+static __attribute__((noinline)) u32 og_sync_all(u32 flags) {
+    u32 r=0;
+    u64 b=0xa02bc0000ull;
+    r|=og_sw16(b+0x2cb4u,3432,4040,1u,flags);       /* RAW stream source rows, area 3 (C2.00) */
+    r|=og_sw16(b+0x2ce0u,3432,4040,1u,flags);       /* readout rows, area 3 (C2.00) */
+    r|=og_sw16(b+0x2d0cu,3402,4032,0xc4u,flags);    /* active crop rows, area 3 (k==6||k==2||k==7, 0x4105e77c/0x410544dc) */
+    r|=og_sw16(0xa0298eebeull,3432,4038,0x10u,flags); /* 4K reduction record: input rows (+2) */
+    r|=og_sw16(0xa0298f05aull,3432,4038,0x10u,flags); /* 4K vertical block input rows (+0x19E) */
+    r|=og_sw16(0xa0298f0b0ull,2288,2692,0x10u,flags); /* 4K vertical block output rows (+0x1F4) */
+    r|=og_sw16(b+0x357eu,3432,4040,1u,flags);       /* size function rectangle rows (+0x4A, C2.00) */
+    r|=og_sw16(b+0x3462u,3402,4032,0x40u,flags);    /* 6K active rows (C2.00) */
+    r|=og_sw16(b+0x346au,14,4,0x40u,flags);         /* 6K active top (C2.00) */
+    r|=og_sw16(b+0x3482u,2268,2688,0x10u,flags);    /* 4K active rows (C2.00) */
+    r|=og_sw16(b+0x348au,10,2,0x10u,flags);         /* 4K active top (C2.00) */
+    /* N-RAW 6K ISP route sensor-row slots (0xA02BC3022 / 0xA02BC303E). */
+    r|=og_sw16(b+0x3028u,3432,4040,0x40u,flags);
+    r|=og_sw16(b+0x302cu,3432,4040,0x40u,flags);
+    r|=og_sw16(b+0x3044u,3432,4040,0x40u,flags);
+    r|=og_sw16(b+0x3048u,3432,4040,0x40u,flags);
+    /* H.265 4K 3:2 TENC 4-slot output ring (pool 0x31c0400) & YUVCMP backing size. */
+    r|=og_sw32(0xa02b5afecull,0x031c0400u,0x031c0000u,flags);
+    r|=og_sw32(0xa02b5aff0ull,0x009f3400u,0x00c70000u,flags);
+    r|=og_sw32(0xa02b5aff4ull,5u,4u,flags);
+    r|=og_sw32(0xa02b5a5e0ull,0x00fd2000u,0x012c0000u,flags);
+    /* H.265 4K 3:2 ISP main-output size tables & size-function active tables. */
+    r|=og_sw16(b+0x025eu,2160,2560,4u,flags);
+    r|=og_sw16(b+0x026eu,2160,2560,4u,flags);
+    r|=og_sw16(b+0x028eu,2160,2560,4u,flags);
+    r|=og_sw16(b+0x2c88u,3560,4168,4u,flags);
+    r|=og_sw16(b+0x34b2u,3402,4032,4u,flags);
+    r|=og_sw16(b+0x34b6u,3240,3840,4u,flags);
+    r|=og_sw16(b+0x34bau,14,4,4u,flags);
+    r|=og_sw16(b+0x34beu,3402,4032,4u,flags);
+    r|=og_sw16(b+0x3598u,306,362,4u,flags);
+    r|=og_sw16(b+0x359cu,14,4,4u,flags);
+    /* H.265 4K 3:2 ISP Route A (0xA02BC2F02) & Route B (0xA02BC3166) full 3:2 crop & rows. */
+    r|=og_sw16(b+0x2f04u,3240,3840,4u,flags);
+    r|=og_sw16(b+0x2f08u,306,362,4u,flags);
+    r|=og_sw16(b+0x2f0cu,3432,4040,4u,flags);
+    r|=og_sw16(b+0x2f10u,3432,4040,4u,flags);
+    r|=og_sw16(b+0x2f14u,306,362,4u,flags);
+    r|=og_sw16(b+0x2f18u,3432,4040,4u,flags);
+    r|=og_sw16(b+0x2f1cu,2160,2560,4u,flags);
+    r|=og_sw16(b+0x2f20u,2160,2560,4u,flags);
+    r|=og_sw16(b+0x2f2cu,3432,4040,4u,flags);
+    r|=og_sw16(b+0x2f30u,3432,4040,4u,flags);
+    r|=og_sw16(b+0x2f38u,3432,4040,4u,flags);
+    r|=og_sw16(b+0x2f3cu,2160,2560,4u,flags);
+    r|=og_sw16(b+0x2f40u,2160,2560,4u,flags);
+    r|=og_sw16(b+0x3168u,3240,3840,4u,flags);
+    r|=og_sw16(b+0x316cu,306,362,4u,flags);
+    r|=og_sw16(b+0x3170u,3432,4040,4u,flags);
+    r|=og_sw16(b+0x3174u,3432,4040,4u,flags);
+    r|=og_sw16(b+0x3178u,306,362,4u,flags);
+    r|=og_sw16(b+0x317cu,3432,4040,4u,flags);
+    r|=og_sw16(b+0x3180u,2160,2560,4u,flags);
+    r|=og_sw16(b+0x3184u,2160,2560,4u,flags);
+    r|=og_sw16(b+0x3188u,2160,2560,4u,flags);
+    r|=og_sw16(b+0x3194u,3432,4040,4u,flags);
+    r|=og_sw16(b+0x3198u,3432,4040,4u,flags);
+    r|=og_sw16(b+0x31a0u,3432,4040,4u,flags);
+    r|=og_sw16(b+0x31a4u,2160,2560,4u,flags);
+    r|=og_sw16(b+0x31a8u,2160,2560,4u,flags);
+    r|=og_sw16(b+0x31acu,2160,2560,4u,flags);
+    return r;
 }
 #endif
 __attribute__((noinline)) void og_sync(u64 p,u32 k) {
     u32 bad=0;
 #ifdef Z63_TARGET_C200
-    bad|=og_swap(0xa02bc2cb4ull,3432,4040,k!=0);   /* RAW stream source rows, area 3 (C2.00) */
-    bad|=og_swap(0xa02bc2ce0ull,3432,4040,k!=0);   /* readout rows, area 3 (C2.00) */
-    bad|=og_swap(0xa0298eebeull,3432,4038,k==4);   /* 4K reduction record: input rows (+2) */
-    bad|=og_swap(0xa0298f05aull,3432,4038,k==4);   /* 4K vertical block input rows (+0x19E) */
-    bad|=og_swap(0xa0298f0b0ull,2288,2692,k==4);   /* 4K vertical block output rows (+0x1F4) */
-    bad|=og_swap(0xa02bc357eull,3432,4040,k!=0);   /* size function rectangle rows (+0x4A, C2.00) */
-    bad|=og_swap(0xa02bc3462ull,3402,4032,k==6);   /* 6K active rows (C2.00) */
-    bad|=og_swap(0xa02bc346aull,14,4,k==6);        /* 6K active top (C2.00) */
-    bad|=og_swap(0xa02bc3482ull,2268,2688,k==4);   /* 4K active rows (C2.00) */
-    bad|=og_swap(0xa02bc348aull,10,2,k==4);        /* 4K active top (C2.00) */
-    /* H.265 4K 3:2 TENC 4-slot output ring @ 0x0c_d18d5400 (pool 0x31c0400):
-     * stock 5 x 0x9f3400 (6064x3432) -> 4 x 0xc70000 = 0x31c0000 (>= 0xbae800 6064x4040, zero overlap). */
-    bad|=og_swap32(0xa02b5afecull,0x031c0400u,0x031c0000u,k==2u);
-    bad|=og_swap32(0xa02b5aff0ull,0x009f3400u,0x00c70000u,k==2u);
-    bad|=og_swap32(0xa02b5aff4ull,5u,4u,k==2u);
-    /* H.265 4K 3:2 YUVCMP main-surface backing size (0x4103c700[2]): 5120*2160*1.5 -> 5120*2560*1.5. */
-    bad|=og_swap32(0xa02b5a5e0ull,0x00fd2000u,0x012c0000u,k==2u);
-    /* H.265 4K 3:2 ISP main-output size tables (0x4105a218/a230/a248 size=2) & 4K FX video route rows. */
-    bad|=og_swap(0xa02bc025eull,2160,2560,k==2u);
-    bad|=og_swap(0xa02bc026eull,2160,2560,k==2u);
-    bad|=og_swap(0xa02bc028eull,2160,2560,k==2u);
-    bad|=og_swap(0xa02bc2c88ull,3560,4168,k==2u);
-    bad|=og_swap(0xa02bc2f0cull,3432,4040,k==2u);
-    bad|=og_swap(0xa02bc2f10ull,3432,4040,k==2u);
-    bad|=og_swap(0xa02bc2f18ull,3432,4040,k==2u);
-    bad|=og_swap(0xa02bc2f1cull,2160,2560,k==2u);
-    bad|=og_swap(0xa02bc2f20ull,2160,2560,k==2u);
-    bad|=og_swap(0xa02bc2f2cull,3432,4040,k==2u);
-    bad|=og_swap(0xa02bc2f30ull,3432,4040,k==2u);
-    bad|=og_swap(0xa02bc2f38ull,3432,4040,k==2u);
-    bad|=og_swap(0xa02bc2f3cull,2160,2560,k==2u);
-    bad|=og_swap(0xa02bc2f40ull,2160,2560,k==2u);
-    bad|=og_swap(0xa02bc3170ull,3432,4040,k==2u);
-    bad|=og_swap(0xa02bc3174ull,3432,4040,k==2u);
-    bad|=og_swap(0xa02bc317cull,3432,4040,k==2u);
-    bad|=og_swap(0xa02bc3180ull,2160,2560,k==2u);
-    bad|=og_swap(0xa02bc3184ull,2160,2560,k==2u);
-    bad|=og_swap(0xa02bc3188ull,2160,2560,k==2u);
-    bad|=og_swap(0xa02bc3194ull,3432,4040,k==2u);
-    bad|=og_swap(0xa02bc3198ull,3432,4040,k==2u);
-    bad|=og_swap(0xa02bc31a0ull,3432,4040,k==2u);
-    bad|=og_swap(0xa02bc31a4ull,2160,2560,k==2u);
-    bad|=og_swap(0xa02bc31a8ull,2160,2560,k==2u);
-    bad|=og_swap(0xa02bc31acull,2160,2560,k==2u);
+    bad=og_sync_all(k&7u);
 #else
     bad|=og_swap(0xa02bc7944ull,3432,4040,k!=0);   /* RAW stream source rows, area 3 */
     bad|=og_swap(0xa02bc7970ull,3432,4040,k!=0);   /* readout rows, area 3 */
@@ -415,11 +456,21 @@ u32 z63h_nraw_copy_g10(u64 page,u32 phase,void *request,void *out,u32 applied) {
 static u32 og_pb_is_h265_og(u64 p);
 void z63h_h265_copy_g10(u64 page,u32 phase,void *out,const void *input,u64 bytes,u64 index) {
     if(!phase||!out||bytes!=36u)return;
-    if(!((index>=23u&&index<=27u)||(index>=47u&&index<=51u)))return;
+    u32 is_4k=(index>=23u&&index<=27u)||(index>=47u&&index<=51u);
+    u32 is_48k=(index>=39u&&index<=41u);
+    if(!is_4k&&!is_48k)return;
     if(input!=(const void *)(uintptr_t)(H265_OG_TABLE+36u*index))return;
-    if(og_plan_kind(page)!=2u&&!og_pb_is_h265_og(page))return;
+    u32 pk=og_plan_kind(page),pbk=og_pb_is_h265_og(page);
     volatile u32 *row=(volatile u32 *)out;
     u32 r0=row[0],r1=row[1],r2=row[2],bps=row[7];
+    if(is_48k) {
+        if(pk!=7u&&pbk!=7u)return;
+        if(r0!=1u||r1!=(5376u<<16|10u)||r2!=3024u||!bps)return;
+        row[1]=(4800u<<16|10u);
+        row[2]=3200u;
+        return;
+    }
+    if(pk!=2u&&pbk!=2u)return;
     u32 depth=index<37u?8u:10u;
     if(r0!=1u||r1!=(3840u<<16|depth)||r2!=2160u||!bps)return;
     u64 scaled=((u64)bps*2560u+1080u)/2160u;
@@ -472,63 +523,18 @@ __attribute__((noinline)) static u32 og_fix_pair(u32 i,const struct z63_nraw_row
 /* The og_sync tables back to stock (the design's sanitise list, run here rather than as core
  * Sanitise entries: ten entries would cost 400 B of core table and leave the composed core below
  * its 1,024 B margin). 0 stock, 1 a CAS lost, 2 a value that is neither known one (left). */
+#ifndef Z63_TARGET_C200
 static u32 og_unsync_word(u64 a,u32 stock,u32 open) {
     u32 v=og_ld16(a);
     if(v==stock)return 0;
     if(v!=open)return 2;
     return og_cas16(a,open,stock)?0u:1u;
 }
-#ifdef Z63_TARGET_C200
-static u32 og_unsync_word32(u64 a,u32 stock,u32 open) {
-    u32 v=z63g_ld32(a);
-    if(v==stock)return 0;
-    if(v!=open)return 2;
-    return z63g_cas32(a,open,stock)?0u:1u;
-}
 #endif
 __attribute__((noinline)) static u32 og_unsync(void) {
     u32 r=0;
 #ifdef Z63_TARGET_C200
-    r|=og_unsync_word(0xa02bc2cb4ull,3432,4040);
-    r|=og_unsync_word(0xa02bc2ce0ull,3432,4040);
-    r|=og_unsync_word(0xa0298eebeull,3432,4038);
-    r|=og_unsync_word(0xa0298f05aull,3432,4038);
-    r|=og_unsync_word(0xa0298f0b0ull,2288,2692);
-    r|=og_unsync_word(0xa02bc357eull,3432,4040);
-    r|=og_unsync_word(0xa02bc3462ull,3402,4032);
-    r|=og_unsync_word(0xa02bc346aull,14,4);
-    r|=og_unsync_word(0xa02bc3482ull,2268,2688);
-    r|=og_unsync_word(0xa02bc348aull,10,2);
-    r|=og_unsync_word32(0xa02b5afecull,0x031c0400u,0x031c0000u);
-    r|=og_unsync_word32(0xa02b5aff0ull,0x009f3400u,0x00c70000u);
-    r|=og_unsync_word32(0xa02b5aff4ull,5u,4u);
-    r|=og_unsync_word32(0xa02b5a5e0ull,0x00fd2000u,0x012c0000u);
-    r|=og_unsync_word(0xa02bc025eull,2160,2560);
-    r|=og_unsync_word(0xa02bc026eull,2160,2560);
-    r|=og_unsync_word(0xa02bc028eull,2160,2560);
-    r|=og_unsync_word(0xa02bc2c88ull,3560,4168);
-    r|=og_unsync_word(0xa02bc2f0cull,3432,4040);
-    r|=og_unsync_word(0xa02bc2f10ull,3432,4040);
-    r|=og_unsync_word(0xa02bc2f18ull,3432,4040);
-    r|=og_unsync_word(0xa02bc2f1cull,2160,2560);
-    r|=og_unsync_word(0xa02bc2f20ull,2160,2560);
-    r|=og_unsync_word(0xa02bc2f2cull,3432,4040);
-    r|=og_unsync_word(0xa02bc2f30ull,3432,4040);
-    r|=og_unsync_word(0xa02bc2f38ull,3432,4040);
-    r|=og_unsync_word(0xa02bc2f3cull,2160,2560);
-    r|=og_unsync_word(0xa02bc2f40ull,2160,2560);
-    r|=og_unsync_word(0xa02bc3170ull,3432,4040);
-    r|=og_unsync_word(0xa02bc3174ull,3432,4040);
-    r|=og_unsync_word(0xa02bc317cull,3432,4040);
-    r|=og_unsync_word(0xa02bc3180ull,2160,2560);
-    r|=og_unsync_word(0xa02bc3184ull,2160,2560);
-    r|=og_unsync_word(0xa02bc3188ull,2160,2560);
-    r|=og_unsync_word(0xa02bc3194ull,3432,4040);
-    r|=og_unsync_word(0xa02bc3198ull,3432,4040);
-    r|=og_unsync_word(0xa02bc31a0ull,3432,4040);
-    r|=og_unsync_word(0xa02bc31a4ull,2160,2560);
-    r|=og_unsync_word(0xa02bc31a8ull,2160,2560);
-    r|=og_unsync_word(0xa02bc31acull,2160,2560);
+    r=og_sync_all(8u);
 #else
     r|=og_unsync_word(0xa02bc7944ull,3432,4040);
     r|=og_unsync_word(0xa02bc7970ull,3432,4040);

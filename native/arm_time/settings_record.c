@@ -101,10 +101,14 @@ int z63_settings_decode(uint32_t word, struct z63_feature_settings *out) {
 #ifdef Z63_TARGET_C200
         uint32_t ft=Z63_OG_CUR_FT();
         if(z63_og_hevc_find(d)<Z63_OG_HEVC_NONE) {
-            uint32_t ten=!((payload>>12)&1u);
-            if(ft==(ten?3u:2u)) {
-                uint32_t hs=Z63_OG_HEVC_SIZE_OF(ten),hr=Z63_OG_HEVC_RATE_OF(ten);
-                s.open_gate=d==z63_og_hevc_term(z63_og_hevc_index(hs,hr));
+            uint32_t b20=(payload>>12)&1u;
+            if(ft==3u) {
+                uint32_t hs=Z63_OG_HEVC_SIZE_OF(1u),hr=Z63_OG_HEVC_RATE_OF(1u);
+                if((!b20&&hs==2u)||(b20&&hs==7u&&hr>=6u&&hr<=8u))
+                    s.open_gate=d==z63_og_hevc_term(z63_og_hevc_index(hs,hr));
+            } else if(ft==2u&&b20) {
+                uint32_t hs=Z63_OG_HEVC_SIZE_OF(0u),hr=Z63_OG_HEVC_RATE_OF(0u);
+                if(hs==2u) s.open_gate=d==z63_og_hevc_term(z63_og_hevc_index(hs,hr));
             }
         } else if(ft==6u) {
             uint32_t size=Z63_OG_CUR_SIZE(),rate=Z63_OG_CUR_RATE();
@@ -224,9 +228,9 @@ int z63_settings_encode_bound(uint32_t original, const struct z63_feature_settin
                               uint32_t size, uint32_t rate, uint32_t *out) {
     uint32_t t;
 #ifdef Z63_TARGET_C200
-    if(size==2u) {
+    if(size==2u||size==7u) {
         t=z63_og_hevc_term(z63_og_hevc_index(size,rate));
-        if(Z63_OG_CUR_FT()==3u)t|=Z63_OG_HEVC_TEN_TERM;
+        if(size==2u&&Z63_OG_CUR_FT()==3u)t|=Z63_OG_HEVC_TEN_TERM;
     } else {
         t=z63_og_bind_term(z63_og_bind_index(size,rate));
     }

@@ -42,6 +42,7 @@ independent checks are in z63patch/verify_arm_time.py.
 """
 import hashlib
 import json
+import os
 import struct
 import subprocess
 import tempfile
@@ -62,7 +63,9 @@ ANCHOR=0x40194FF0
 GUARD_RESERVATION=(0x40194F00,0x40195000)   # 0x40194180..0x40194F00 is left free
 W3=(0x40168000,0x40195000)                   # small text window copied to RAM (W3)
 HOOK,HOOK_RETURN,POLL=0x4032768C,0x40327690,0x403277C0
-DETECT_SAMPLE=0xA03059AA5 if TARGET=='c200' else 0xA0305DAA5      # slot record 0 (CFexpress) current sample
+CARD_SLOT=int(os.environ.get('Z63_CARD_SLOT','0'))
+require(CARD_SLOT in (0,1),'Z63_CARD_SLOT must be 0 (CFexpress A:) or 1 (SD B:)')
+DETECT_SAMPLE=(0xA03059AA5 if TARGET=='c200' else 0xA0305DAA5)+12*CARD_SLOT      # slot record 0 (CFexpress) or 1 (SD) current sample
 CARD_PRESENT=1                 # settled in the emulator: 1 with a card, 0 without
 MAGIC=b'Z63GATE1'
 VERSION=1

@@ -90,6 +90,12 @@ if TARGET == 'c200':
     STOCK_CALLS['stock_og_hv_resv'] = 0x410465B0
     STOCK_CALLS['stock_og_pool_destroy'] = 0x40CDC2C4
     STOCK_CALLS['stock_og_pool_init'] = 0x40CDC0CC
+    STOCK_CALLS['stock_og_sz_idx'] = 0x4105A230
+    STOCK_CALLS['stock_og_e614'] = 0x4105E614
+    STOCK_CALLS['stock_og_e658'] = 0x4105E658
+    STOCK_CALLS['stock_og_enc_tbl'] = 0x402FBE64
+    STOCK_CALLS['stock_og_lv_mode'] = 0x4105E24C
+    STOCK_CALLS['stock_og_fe_mode'] = 0x4105E40C
 
 
 def b_word(at, callee):
@@ -99,9 +105,10 @@ def b_word(at, callee):
 def _records():
     out = []
 
-    def add(at, old, symbol, link, cls, purpose):
+    def add(at, old, symbol, link, cls, purpose, set_name='geom'):
+        rank = sum(1 for r in out if r.set == set_name) + 1
         out.append(Code(address=at, old=old, symbol=symbol, link=link, cls=cls, wrapper='C', purpose=purpose,
-                        set='geom', rank=len(out) + 1, needs_q=True, all_or_none=True, stores=True))
+                        set=set_name, rank=rank, needs_q=True, all_or_none=True, stores=True))
     add(PLAN_BL, bl_word(PLAN_BL, PLAN), 'g10_plan', True, 'A',
         'plan call: bl 0x4105D07C -> bl g10_plan (stock plan, then the 6K/4K record rows 4040 and the photo frontend block on the area-4 movie path)')
     add(PLAN_B, b_word(PLAN_B, PLAN), 'g10_plan', False, 'A',
@@ -140,6 +147,28 @@ def _records():
         add(at, b_word(at, LEAF_EE00), 'g10_ee00', False, 'A', 'function 0x4105EE00 tail: call-and-return, same post-fix')
     for at in CLS_SITES:
         add(at, bl_word(at, CLASSIFY), 'g10_cls', True, 'A', 'classifier 0x41175E5C call: type 5 movie result 10 -> 8 (old site 0x41175F48)')
+    if TARGET == 'c200':
+        for at in (0x40E7EAF8, 0x41044070, 0x41058710, 0x41058964, 0x41059E7C, 0x4105E9A0, 0x4105ED28):
+            add(at, bl_word(at, 0x4105A230), 'g10_sz_idx', True, 'A',
+                'C2.00 size-index lookup call: bl 0x4105a230 -> bl g10_sz_idx (H.265 4K 3840x2560 & 4.8K 4800x3200)', 'h265_geom')
+        add(0x40412770, b_word(0x40412770, 0x4105A230), 'g10_sz_idx', False, 'A',
+            'C2.00 size-index lookup tail: b 0x4105a230 -> b g10_sz_idx (H.265 4K 3840x2560 & 4.8K 4800x3200)', 'h265_geom')
+        for at in (0x41053FDC, 0x410549AC, 0x41054A94, 0x41054EB8, 0x4105513C):
+            add(at, bl_word(at, 0x4105E614), 'g10_e614', True, 'A',
+                'C2.00 ISP input plane dims 1: bl 0x4105e614 -> bl g10_e614 (H.265 3:2 6064x3432 -> 6064x4040)', 'h265_geom')
+        for at in (0x4105487C, 0x41054964):
+            add(at, bl_word(at, 0x4105E658), 'g10_e658', True, 'A',
+                'C2.00 ISP input plane dims 2: bl 0x4105e658 -> bl g10_e658 (H.265 3:2 6064x3432 -> 6064x4040)', 'h265_geom')
+        for at in (0x402FCD78, 0x402FD5AC, 0x402FFE0C):
+            add(at, bl_word(at, 0x402FBE64), 'g10_enc_tbl', True, 'A',
+                'C2.00 H.265 mode table lookup: bl 0x402fbe64 -> bl g10_enc_tbl (H.265 4K 3840x2560 & 4.8K 4800x3200)', 'h265_geom')
+        add(0x402FB934, b_word(0x402FB934, 0x402FBE64), 'g10_enc_tbl', False, 'A',
+            'C2.00 H.265 mode table tail: b 0x402fbe64 -> b g10_enc_tbl (H.265 4K 3840x2560 & 4.8K 4800x3200)', 'h265_geom')
+        add(0x4105B65C, b_word(0x4105B65C, 0x4105E24C), 'g10_lv_mode', False, 'A',
+            'C2.00 movie sensor-mode selector tail: b 0x4105e24c -> b g10_lv_mode (H.265 3:2 standby LV 3->6 / 2->5 for true 6064x4040 preview)', 'h265_geom')
+        for at in (0x40F76E98, 0x40F79200):
+            add(at, bl_word(at, 0x4105E40C), 'g10_fe_mode', True, 'A',
+                'C2.00 ISP front-end mode selector: bl 0x4105e40c -> bl g10_fe_mode (H.265 3:2 standby LV 5->3 lockstep with 6064x4040 sensor)', 'h265_geom')
     return tuple(out)
 
 

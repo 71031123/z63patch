@@ -238,7 +238,9 @@ static inline __attribute__((always_inline)) uint32_t og_rule_slots(void) {
 #ifdef Z63_TARGET_C200
     if(ft==3u) {
         uint32_t size=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F41,rate=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F42;
-        return size==2u&&rate>=4u&&rate<=8u?2u:0u;
+        if(size==2u&&rate>=4u&&rate<=8u)return 2u;
+        if(size==7u&&rate>=6u&&rate<=8u)return 7u;
+        return 0;
     }
     if(ft==2u) {
         uint32_t size=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F3F,rate=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F40;

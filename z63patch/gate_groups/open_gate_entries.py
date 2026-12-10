@@ -181,9 +181,12 @@ def _records(label):
             (0x4058F778, 0x311A, 38, 'H.265 10-bit 24p'),
             (0x4058F970, 0x319F, 102, 'H.265 60p (repurposed)'),
             (0x4058F98C, 0x31A0, 103, 'H.265 50p (repurposed)'),
+            (0x4058F9A8, 0x31A1, 107, 'H.265 4.8K 30p (repurposed)'),
+            (0x4058F9C4, 0x31A2, 108, 'H.265 4.8K 25p (repurposed)'),
+            (0x4058F9E0, 0x31A3, 109, 'H.265 4.8K 24p (repurposed)'),
         ):
             add(at, ROW_STATE, sym, 'A', 'C',
-                f'C2.00 frame-size page forced hide of {ft_lbl} row {rid:#x} (index {idx}): bl 0x403C2F78 -> bl {sym} (LIVE H.265: [FX 3:2] 3840x2560, state 0)')
+                f'C2.00 frame-size page forced hide of {ft_lbl} row {rid:#x} (index {idx}): bl 0x403C2F78 -> bl {sym} (LIVE H.265: [FX 3:2] 3840x2560/4800x3200, state 0)')
     return tuple(out)
 
 

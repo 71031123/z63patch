@@ -138,6 +138,17 @@ typedef uint8_t u8;typedef uint16_t u16;typedef uint32_t u32;typedef uint64_t u6
 #define Z63_PUBCB_COUNT 0
 #endif
 
+#ifndef Z63_CARD_SLOT
+#define Z63_CARD_SLOT 0
+#endif
+#if Z63_CARD_SLOT != 0 && Z63_CARD_SLOT != 1
+#error "Z63_CARD_SLOT must be 0 (CFexpress A:) or 1 (SD B:)"
+#endif
+/* DETECT layout (C2.00 0xA03059AA0 / C2.01 0xA0305DAA0): +0 enable; 2x12-byte slot records at +4
+ * (slot 0 = CFexpress A:, slot 1 = SD B:): +1 sample (DETECT+5 / +17), +8 event_sent (DETECT+12 / +24). */
+#define DETECT_SAMPLE_OFF (5u + 12u * (u32)(Z63_CARD_SLOT))
+#define DETECT_EVENT_OFF  (12u + 12u * (u32)(Z63_CARD_SLOT))
+
 /* Stock addresses (each checked against the image by the builder). */
 #define POLL              0x403277c0ull
 #define HOOK              0x4032768cull
@@ -967,7 +978,7 @@ NOINLINE static u32 working(void) {
     return R32(CAPTURE_WORK)|R32(MOVIE_WORK)|R32(MOVIE_OUTSTANDING)|R32(STILLS_HISTORY)|(R64(STILLS_WRITER)!=0);
 }
 static int settled_common(void) {
-    return R8(DETECT)==1&&R8(DETECT+5)==Z63_CARD_PRESENT&&R8(DETECT+12)==1&&!working()&&
+    return R8(DETECT)==1&&R8(DETECT+DETECT_SAMPLE_OFF)==Z63_CARD_PRESENT&&R8(DETECT+DETECT_EVENT_OFF)==1&&!working()&&
            !(R32(UPDATER_BUSY)&0x400u)&&!updating();
 }
 /* The GUI terms: 0 the arming views may proceed (both switches off, or a sane object showing the
@@ -996,16 +1007,21 @@ NOINLINE static int qm(void) {
  * both views the GUI must show the shooting screen with the i-menu closed (gui_state): G10 part
  * IM's data and Value16 records are i-menu tables, so an open i-menu counts as a menu open, as the
  * pipeline state does for the main menu. Stage 2 and the warm arming use view() too. */
+#ifdef Z63_TARGET_C200
+static inline int photo_class(u32 c){return c==5u||c==13u||c==14u;}
+#else
+static inline int photo_class(u32 c){return c==5u;}
+#endif
 NOINLINE static u32 view(void) {
     if(!settled_common()||gui_state())return 0;      /* GUI: shooting screen, i-menu closed */
-    return R32(PIPELINE_STATE)==2&&R32(PIPELINE_CLASS)==5?1u:qm()?2u:0u;
+    return R32(PIPELINE_STATE)==2&&photo_class(R32(PIPELINE_CLASS))?1u:qm()?2u:0u;
 }
 /* The publication poll's native idle (3.4): the pipeline running (state 2) and not playback
  * (class 12), nothing captured or recorded. */
 static int native_idle(void){return R32(PIPELINE_STATE)==2&&R32(PIPELINE_CLASS)!=12&&!working();}
 /* Q (D-4): settled photo live view, no card terms. */
 static int quiet(void) {
-    return R32(PIPELINE_STATE)==2&&R32(PIPELINE_CLASS)==5&&R32(MOVIE_VIEW)!=1&&!working();
+    return R32(PIPELINE_STATE)==2&&photo_class(R32(PIPELINE_CLASS))&&R32(MOVIE_VIEW)!=1&&!working();
 }
 /* The declared quiescence terms of the groups in `groups` (beyond Q): word & mask equal to
  * value (op 0) or different from it (op 1). */
@@ -1071,7 +1087,11 @@ CARD static int arm_file_valid(const u8 *b) {
     return crc32((u64)(uintptr_t)b,60)==le32(b+60);       /* the same CRC-32 as over the range (one copy, for size) */
 }
 CARD static int read_arm_file(u8 b[72]) {
+#if Z63_CARD_SLOT == 1
+    static const char path[]="B:\\Z63ARM.BIN";
+#else
     static const char path[]="A:\\Z63ARM.BIN";
+#endif
     int fd=stock_fs_open(path,0,0x20);
     if(fd<0)return 0;
     u32 count=0;
@@ -1807,7 +1827,7 @@ static void gate_poll(u64 page) {
 #endif
             if(b&&!why)why=R_SELF;
         }
-        u32 out=R8(DETECT)==1&&R8(DETECT+5)!=Z63_CARD_PRESENT?R32(G+G_CARDOUT)+1:0;
+        u32 out=R8(DETECT)==1&&R8(DETECT+DETECT_SAMPLE_OFF)!=Z63_CARD_PRESENT?R32(G+G_CARDOUT)+1:0;
         W32(G+G_CARDOUT,out);
         if(!why&&out>=CARD_OUT_POLLS)why=R_CARD;
 #if STAGE2

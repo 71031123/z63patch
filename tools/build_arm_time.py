@@ -33,12 +33,16 @@ import shutil
 import sys
 import tempfile
 
-# Pre-parse --target before importing z63patch modules so target constants bind cleanly.
+# Pre-parse --target and --card-slot before importing z63patch modules so target constants bind cleanly.
 for _i, _a in enumerate(sys.argv[1:]):
     if _a == '--target' and _i + 2 < len(sys.argv):
         os.environ['Z63_TARGET'] = sys.argv[_i + 2]
     elif _a.startswith('--target='):
         os.environ['Z63_TARGET'] = _a.split('=', 1)[1]
+    elif _a == '--card-slot' and _i + 2 < len(sys.argv):
+        os.environ['Z63_CARD_SLOT'] = sys.argv[_i + 2]
+    elif _a.startswith('--card-slot='):
+        os.environ['Z63_CARD_SLOT'] = _a.split('=', 1)[1]
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from z63patch.arm_time import STAGES,build,recipe,write_json
@@ -72,6 +76,8 @@ def main():
     p.add_argument('main',type=Path)
     p.add_argument('--stage',choices=STAGES+gate.STAGES,required=True)
     p.add_argument('--target',choices=('c201','c200'),default=TARGET)
+    p.add_argument('--card-slot',type=int,choices=(0,1),default=int(os.environ.get('Z63_CARD_SLOT','0')),
+                   help='0=CFexpress (A:, stock default), 1=SD Slot 2 (B:)')
     p.add_argument('--output',type=Path)
     p.add_argument('--compiler',default='clang')
     p.add_argument('--check',action='store_true',help='require the reviewed recipe output')

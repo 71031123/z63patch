@@ -72,7 +72,7 @@ u64 stock_afa_join(u64,u64,u64,u64,u64,u64,u64,u64);     /* 0x40F18D2C join afte
  * size (10/12 at 6K, 11/13 at 4K). */
 static inline u32 af_rule(u32 k,u32 t,u32 a) {
 #ifdef Z63_TARGET_C200
-    return a==4u&&((k==6u&&(t==10u||t==12u))||(k==4u&&(t==11u||t==13u))||(k==2u&&t==5u));
+    return a==4u&&((k==6u&&(t==10u||t==12u))||(k==4u&&(t==11u||t==13u))||((k==2u||k==7u)&&t==5u));
 #else
     return a==4u&&((k==6u&&(t==10u||t==12u))||(k==4u&&(t==11u||t==13u)));
 #endif

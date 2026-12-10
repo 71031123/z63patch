@@ -101,6 +101,9 @@ ENT_ASSET static const char ent_h1[]="[FX 3:2] 3840x2560;  25p";
 ENT_ASSET static const char ent_h2[]="[FX 3:2] 3840x2560;  24p";
 ENT_ASSET_R static const char ent_h3[]="[FX 3:2] 3840x2560;  60p";
 ENT_ASSET_R static const char ent_h4[]="[FX 3:2] 3840x2560;  50p";
+ENT_ASSET_R static const char ent_h5[]="[FX 3:2] 4800x3200;  30p";
+ENT_ASSET_R static const char ent_h6[]="[FX 3:2] 4800x3200;  25p";
+ENT_ASSET_R static const char ent_h7[]="[FX 3:2] 4800x3200;  24p";
 #endif
 
 /* Ten [FX 3:2] N-RAW rows (0..5 = 30/25/24p, 6..9 = 60/50p), else 10. */
@@ -122,29 +125,41 @@ static inline u32 ent_fx_id(u32 k) {
  *                       ft=3 0x3118..0x311a (twins 0x311f..0x3121, idx 48..50).
  *   k=3..4 (60/50p):    repurposed unused hidden rows 0x319f / 0x31a0 (idx 102/103),
  *                       twins ft=2 0x310c/0x310d (idx 22/23), ft=3 0x311d/0x311e (idx 46/47). */
-#define ENT_H265_NR 5u
+#define ENT_H265_NR 8u
 static inline u32 ent_h265_fx(u32 id,u32 ft) {
     u32 base=ft==2u?0x3107u:ft==3u?0x3118u:0u;
     if(!base)return ENT_H265_NR;
     if(id>=base&&id<base+3u)return id-base;
-    return id==0x319fu?3u:id==0x31a0u?4u:ENT_H265_NR;
+    if(id==0x319fu)return 3u;
+    if(id==0x31a0u)return 4u;
+    if(ft==3u&&id>=0x31a1u&&id<=0x31a3u)return 5u+(id-0x31a1u);
+    return ENT_H265_NR;
 }
 static inline u32 ent_h265_twin(u32 id,u32 ft) {
     u32 base=ft==2u?0x310eu:ft==3u?0x311fu:0u;
     if(!base)return ENT_H265_NR;
     if(id>=base&&id<base+3u)return id-base;
     u32 r60=ft==2u?0x310cu:0x311du;
-    return id==r60?3u:id==r60+1u?4u:ENT_H265_NR;
+    if(id==r60)return 3u;
+    if(id==r60+1u)return 4u;
+    if(ft==3u&&id>=0x31fau&&id<=0x31fcu)return 5u+(id-0x31fau);
+    return ENT_H265_NR;
 }
 static inline u32 ent_h265_fx_id(u32 ft,u32 k) {
-    return k<3u?(ft==2u?0x3107u:0x3118u)+k:(k==3u?0x319fu:0x31a0u);
+    if(k<3u)return (ft==2u?0x3107u:0x3118u)+k;
+    if(k<5u)return k==3u?0x319fu:0x31a0u;
+    return 0x31a1u+(k-5u);
 }
 static inline u32 ent_h265_twin_idx(u32 ft,u32 k) {
-    return k<3u?(ft==2u?24u:48u)+k:(ft==2u?22u:46u)+(k-3u);
+    if(k<3u)return (ft==2u?24u:48u)+k;
+    if(k<5u)return (ft==2u?22u:46u)+(k-3u);
+    return 41u+(k-5u);
 }
-static inline u32 ent_h265_rate(u32 k) {return k<3u?6u+k:4u+(k-3u);}
+static inline u32 ent_h265_rate(u32 k) {return k<3u?6u+k:k<5u?4u+(k-3u):6u+(k-5u);}
+static inline u32 ent_h265_size(u32 k) {return k>=5u?7u:2u;}
 static inline u32 ent_h265_twin_icon(u32 k) {
-    return k==0u?0x10f3u:k==1u?0x10f1u:k==2u?0x10efu:k==3u?0x1264u:0x1263u;
+    return k==0u?0x10f3u:k==1u?0x10f1u:k==2u?0x10efu:k==3u?0x1264u:k==4u?0x1263u:
+           k==5u?0x1823u:k==6u?0x1825u:0x1827u;
 }
 #else
 static inline u32 ent_fx(u32 id) {
@@ -269,13 +284,16 @@ __attribute__((noinline)) static u32 ent_slot_h265(u64 ctx,u32 id,u32 k) {
     if(!c)return 0u;
     u64 r=ent_row(ctx,id);
     if(!r)return 0u;
-    u32 slot=k<3u?286u+k:246u+(k-3u),t=z63g_ld32(r+0xcu),v=z63g_ld32(r+8u);
+    u32 slot=k<3u?286u+k:k<5u?246u+(k-3u):289u+(k-5u),t=z63g_ld32(r+0xcu),v=z63g_ld32(r+8u);
     if(!(t==2u&&v==ENT_STOCK_LABEL)&&!(t==3u&&v==slot))return 0u;
     if(k==0u)ENT_STORE(286u,ent_h0);
     else if(k==1u)ENT_STORE(287u,ent_h1);
     else if(k==2u)ENT_STORE(288u,ent_h2);
     else if(k==3u)ENT_STORE(246u,ent_h3);
-    else ENT_STORE(247u,ent_h4);
+    else if(k==4u)ENT_STORE(247u,ent_h4);
+    else if(k==5u)ENT_STORE(289u,ent_h5);
+    else if(k==6u)ENT_STORE(290u,ent_h6);
+    else ENT_STORE(291u,ent_h7);
     if(!(stock_ent_set_value(c,1u,ent_h265_twin_icon(k))&1u))return 0u;
     if(t==2u)stock_ent_clear((void *)(uintptr_t)r);
     return stock_ent_set_value((void *)(uintptr_t)r,3u,slot)&1u;
@@ -441,12 +459,13 @@ u64 g10_ent_lookup(OG_ARGS) {
     u32 rec_ft=z63g_ld32(ENT_TABLE+24u*(u32)r+4u);
 #ifdef Z63_TARGET_C200
     u32 cur_ft=z63g_ld32(Z63_SLOT_FILE_TYPE);
-    u32 h265_repurp=(cur_ft==2u||cur_ft==3u)&&((u32)a3==0x319fu||(u32)a3==0x31a0u);
+    u32 h265_repurp=((cur_ft==2u||cur_ft==3u)&&((u32)a3==0x319fu||(u32)a3==0x31a0u))||
+                    (cur_ft==3u&&(u32)a3>=0x31a1u&&(u32)a3<=0x31a3u);
     if(rec_ft==2u||rec_ft==3u||h265_repurp) {
         u32 eff_ft=h265_repurp?cur_ft:rec_ft;
         u32 hk=ent_h265_fx((u32)a3,eff_ft),fx=hk<ENT_H265_NR;
         if(cur_ft!=eff_ft||z63g_phase(p,Z63S_G2)!=Z63_LIVE)return fx?ENT_NONE:r;
-        u32 sz=fx?2u:z63g_ld32(ENT_TABLE+24u*(u32)r+12u);
+        u32 sz=fx?ent_h265_size(hk):z63g_ld32(ENT_TABLE+24u*(u32)r+12u);
         u32 rt=fx?ent_h265_rate(hk):z63g_ld32(ENT_TABLE+24u*(u32)r+8u);
         u32 s=ent_save(p,fx,sz,rt);
         og_put8(p,OG_ENT_BASE,s);
