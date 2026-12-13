@@ -92,7 +92,7 @@ typedef uint8_t u8;typedef uint16_t u16;typedef uint32_t u32;typedef uint64_t u6
 #define PIPE_STATE    0xa03d42100ull  /* live-view pipeline state (2 running) */
 #define PIPE_CLASS    0xa03d42108ull  /* live-view pipeline class (0x410538FC) */
 #define G7_MOVIE_CLASSES (1u<<6|1u<<7|1u<<8|1u<<9|1u<<10|1u<<11)  /* the movie path of 0x410538FC */
-#define G7_PHOTO_CLASSES (1u<<5|1u<<12)                           /* photo live view, still capture */
+#define G7_PHOTO_CLASSES (1u<<5|1u<<12|1u<<13|1u<<14)             /* photo LV (incl. silent 13/14), still capture */
 #define GLOBAL_WINDOW 0xa03d75e78ull  /* the global view record's rectangle */
 #define GUI_LV        0xa03394d80ull  /* the GUI's copy of the live-view window */
 #define INSET_TABLE   0x44b189a8ull   /* per-output lit-point inset (s16) */
@@ -191,8 +191,24 @@ static u32 g7_hv_view(u64 p){
 }
 #define G7_ROWS_169_Y0 54u    /* stock 16:9 movie window rows (class 1, output 0, GUI 1024 x 682) */
 #define G7_ROWS_169_Y1 630u
+/* The HEVC reservation latch is separate from the N-RAW kind. */
+static u32 g7_h265_plan(u64 p) {
+#ifdef Z63_OG_HEVC
+    if(!z63g_phase(p,G10))return 0;
+    const volatile u8 *st=z63g_peer_state(p,Z63_STATE_G10);
+    u32 token=*(volatile const u32 *)(st+0x1cu);
+    return st[0x1bu]&&token&&token==z63g_ld32(0xa04150650ull)&&
+           (*(volatile const u8 *)(uintptr_t)0xa041505fbull)==1u&&z63g_ld32(0xa041504c8ull)==2u;
+#else
+    (void)p;return 0;
+#endif
+}
+static u32 g7_h265_lv1140(u64 p) {
+    return g7_h265_plan(p)&&(*(volatile const u16 *)(uintptr_t)0xa0298eca2ull)==1140u;
+}
 /* Open gate for the window and mask adapters: the coming plan at a menu-close pass, else g7_og. */
 static u32 g7_og_pass(u64 p,u32 menu){
+    if(g7_h265_plan(p))return !g7_h265_lv1140(p);
     if(!menu||z63g_phase(p,G10)!=Z63_LIVE)return g7_og(p);
     return og_rule_replan_kind(z63g_peer_state(p,Z63_STATE_G10),z63g_acq32(G7_STORED))!=0u;
 }
@@ -263,15 +279,15 @@ void z63h_lv_window_g7(u64 p,u32 ph,u32 a0,u32 a1,void *rect,u64 r){
             movie=0;ST32(p,12)=0;
         }
         if(og&&full&&(u32)a1<=1&&w->y1>w->y0&&w->y1<=682) {
-            w->y0=0;w->y1=682;
-        } else if(full&&(u32)a1<=1u&&w->y0==G7_ROWS_169_Y0&&w->y1==G7_ROWS_169_Y1&&g7_hv_view(p)==G7_HV_DECIDED&&g7_wanted(movie,e)) {
+            w->y0=0;w->y1=682;native=682u<<16;
+        } else if(full&&(u32)a1<=1u&&w->y0==G7_ROWS_169_Y0&&w->y1==G7_ROWS_169_Y1&&!g7_h265_lv1140(p)&&g7_hv_view(p)==G7_HV_DECIDED&&g7_wanted(movie,e)) {
             /* An H.265 3:2 recording G10 decided to show as 3:2: the rows G10's own hook would
              * write (it acts on exactly the stock 16:9 rows), then the ratio, as with open gate.
              * Recorded as the native rows too, as an open-gate recording records them, so the maps
              * treat it as one (g7_og_map). */
             w->y0=0;w->y1=682;
             native=682u<<16;
-        } else if(movie&&menu&&full&&(u32)a1<=1u&&w->y0==0&&w->y1==682&&g7_og_latched(p)) {
+        } else if(movie&&(menu||g7_h265_lv1140(p))&&full&&(u32)a1<=1u&&w->y0==0&&w->y1==682&&(g7_og_latched(p)||g7_h265_lv1140(p))) {
             /* Lowering at the menu-close pass (emulator: regular pick or H.265 after 3:2):
              * stock's window follows G10's readers, which still hold the open-gate latch at this
              * pass (readiness 1): its class helper 0x40F1DF90 takes the aspect from the dims query
@@ -338,7 +354,7 @@ static int g7_gui(const struct g7_map *m){return R16(GUI_LV+0xa)==m->y0s&&R16(GU
  * window adapter recorded its native rows as 0..682 (with a ratio only). Never for the window
  * and mask adapters (g7_og_pass). */
 __attribute__((noinline)) static u32 g7_og_map(u64 p){
-    return g7_og(p)||(g7_hv_view(p)==G7_HV_DECIDED&&ST32(p,0)==682u<<16);
+    return g7_og(p)||(g7_h265_plan(p)&&!g7_h265_lv1140(p))||(g7_hv_view(p)==G7_HV_DECIDED&&ST32(p,0)==682u<<16);
 }
 static int g7_map(u64 p,struct g7_map *m){return g7_rows(p,m,g7_og_map(p))&&g7_gui(m);}
 /* AF frame, touch, navigator: in open gate the reference is the 3:2 rows 0..682. */

@@ -2,3 +2,10 @@
 .preview*.html
 __pycache__/
 .venv/
+
+# Build outputs and firmware inputs: hundreds of MB, never part of the source baseline.
+out/
+tmp_fw/
+
+# Real-camera capture logs: device-identifying, kept out of the public history.
+real_camera_logs_*/

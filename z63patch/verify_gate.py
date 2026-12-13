@@ -104,11 +104,11 @@ LDAR_X = 0xC8DFFC00
 # feature-state offsets, the owner-approved clone ranges with their stock hashes, the text-slot
 # entry points whose slot argument (w1) is checked.
 STATE_REGISTRY = {2: (0x840, 112), 4: (0x8B0, 8), 6: (0x9A0, 8), 7: (0x8B8, 16), 8: (0x9A8, 8), 9: (0x8C8, 8), 10: (0x8D0, 64),
-                  11: (0x920, 128)}
+                  11: (0x920, 128), 14: (0x910, 8), 15: (0x918, 8)}
 CLONES = {(0x4111CD60, 0x4111D480): 'e1cda0f085445bd4d1a66b8f0ea6afe1ebe459103d7d6f0599a846e5e7a56142',
           (0x4111D618, 0x4111DF4C): '380ad0ac564ad841d4aa1e7a7c0f88a328734a978d10669491023433180ced51',
           (0x4113524C, 0x411359CC): '1c784644087de643404c0554b61944525c5aa8a076f9d8d6926ebbf4cae71c6b'}
-TEXT_CALLS = {0x404066C8: 'TEXT_STORE(text, slot, style)', 0x4040A1AC: 'TEXT_BIND(widget, slot)'}
+TEXT_CALLS = {0x404066C8: 'TEXT_STORE(text, slot, style)', 0x404068F0: 'TEXT_STORE_UTF8(text, slot, style)', 0x4040A1AC: 'TEXT_BIND(widget, slot)'}
 # The two pinned deny words (stock B word -> its target), held here independently of the
 # builder; the deny routine's status and code.
 UPDATE_DENY = {0x410143EC: 0x41014ED4, 0x4101442C: 0x4101557C}
@@ -595,8 +595,12 @@ def _clone_rules(stock, candidate, g, c, gsym):
     return ext
 
 
-def verify(stock, candidate, stage, *, recipe_data=None, pinned=True, extra=()):
+def verify(stock, candidate, stage, *, recipe_data=None, pinned=True, extra=(), cardloader_manifest=None):
     """extra: test-only group declarations of a test composition (never in a reviewed recipe)."""
+    from .gate_groups import menu as menu_abi
+    trusted_abi = menu_abi.load_setup_abi(cardloader_manifest)
+    need(trusted_abi == menu_abi.SETUP_ABI, 'base ABI must match build declarations (set Z63_CARDLOADER_MANIFEST before import)')
+    trusted_base = menu_abi.setup_baseline(trusted_abi)
     need(hashlib.sha256(stock).hexdigest() == V.STOCK_SHA256, 'stock C2.01 MAIN required')
     need(len(candidate) == len(stock), 'candidate length differs')
     r = recipe_data if recipe_data is not None else recipe(stage)
@@ -753,7 +757,7 @@ def verify(stock, candidate, stage, *, recipe_data=None, pinned=True, extra=()):
             stock_word = word(stock, address) if is_code else struct.unpack_from(fmt, stock, off(address))[0]
             live = word(candidate, address) if is_code else struct.unpack_from(fmt, candidate, off(address))[0]
             need(live == stock_word, f'{where}: pre-installed in the flashed image')
-            need(old == stock_word, f'{where}: old value is not the stock word')
+            need(old == trusted_base.get(address, stock_word), f'{where}: old value differs from trusted base ABI' if address in trusted_base else f'{where}: old value is not the stock word')
         need(bool(flags & F_PIN) == (i >= count - 2), f'{where}: the last two records, and only they, are the pinned deny records')
         if flags & F_PIN:
             target = UPDATE_DENY.get(address)
@@ -898,6 +902,9 @@ def verify(stock, candidate, stage, *, recipe_data=None, pinned=True, extra=()):
     for name, va in caps.items():
         need(va is not None, f'{name}: pass cap missing')
     hooks |= set(caps.values())
+    for g in groups:
+        if g.id == 15 and 'z63_g15_poll' in gsym[g.name]:
+            hooks.add(gsym[g.name]['z63_g15_poll'])
     external = {t for _, t in calls if t is None or not LO <= t < LO + n}
     need(external <= set(core_calls) | hooks, f'core calls outside the allowlist: {sorted(hex(t) if t else str(t) for t in external - set(core_calls) - hooks)}')
     # Calls that stand in for the call a record replaces: the thunks' callees, the poll, each
@@ -926,6 +933,22 @@ def verify(stock, candidate, stage, *, recipe_data=None, pinned=True, extra=()):
              'the core restore callbacks differ from the declarations')
     else:
         need('Z63_RESTORE_COUNT' not in head and 'Z63_RESTORE_CBS' not in head, 'restore callbacks in a composition that declares none')
+    if trusted_abi and 2 in ids:
+        mg = next(g for g in groups if g.id == 2)
+        ms = gsym[mg.name]
+        rows_va, events_va = ms['z63_g2_setup_rows'], ms['z63_g2_setup_events']
+        need(candidate[off(rows_va):off(rows_va)+50*44] ==
+             stock[off(menu_abi.SETUP_ROWS_STOCK):off(menu_abi.SETUP_ROWS_STOCK)+50*44], 'base setup: first 50 rows differ')
+        need(struct.unpack_from('<11I', candidate, off(rows_va)+50*44) == trusted_abi['row50_record'], 'base row50 differs')
+        need(struct.unpack_from('<I', candidate, off(rows_va)+51*44+24)[0] == 0x4DD5, 'probe must be row51')
+        need(struct.unpack_from('<Q', candidate, off(events_va)+50*8)[0] == trusted_abi['row50_event_ptr'], 'base row50 event differs')
+        members = {d.address: d for d in mg.records}
+        count_rec = members[menu_abi.SETUP_COUNT]
+        need(count_rec.old == 51 and count_rec.new == 52 and
+             members[menu_abi.SETUP_ROWS].rank < count_rec.rank and
+             members[menu_abi.SETUP_EVENTS].rank < count_rec.rank,
+             'base setup: restore must lower count 52->51 before table pointers')
+
     # Publication callbacks and anchor holds, exactly as declared (none: no line).
     d26 = [ln for ln in head.split('\n') if ln.startswith(('#define Z63_PUBCB', '#define Z63_HOLD'))]
     pubs, held = [g for g in groups if g.publish], [g for g in groups if g.hold]
@@ -1080,6 +1103,13 @@ def verify(stock, candidate, stage, *, recipe_data=None, pinned=True, extra=()):
         for label, va, tails, displaced, stores, first, rt in entries:
             rule, pcs, ext = _group_wrapper(code, base, va, gallowed, tails, label, stores, first, displaced)
             group_rules[label] = rule
+            if trusted_abi and g.id == 2:
+                chain = {'z63_g2_setup_entry': 'setup_entry_va',
+                         'z63_g2_setup_refresh': 'setup_refresh_va',
+                         'z63_g2_sub_entry': 'sub_entry_va'}
+                for symbol, key in chain.items():
+                    if label.startswith(g.name + '.' + symbol + '@'):
+                        need(trusted_abi[key] in ext, f'{label}: must chain to trusted base handler')
             reached[label] = (pcs, rt)
             stock_targets |= {t for t in ext if t not in clone_entry}
         # Clones: byte rule, and their stock targets count as calls on the group's own account.
@@ -1088,7 +1118,12 @@ def verify(stock, candidate, stage, *, recipe_data=None, pinned=True, extra=()):
             clone_ext |= _clone_rules(stock, candidate, g, c, gsym[g.name])
         save = {va for va in g.save_calls.values() if GG.SAVE_ENTRIES.get(va)}
         targets = {t for t in gext if t is not None and t not in clone_entry} | stock_targets | clone_ext
-        flash[g.name] = _flash_rules(stock, code, base, g.name, targets, set(), save)
+        base_handlers = set() if trusted_abi is None or g.id != 2 else {
+            trusted_abi[k] for k in ('setup_entry_va', 'setup_refresh_va', 'sub_entry_va')}
+        flash[g.name] = _flash_rules(stock, code, base, g.name, targets - base_handlers, set(), save)
+        for t in targets & base_handlers:
+            flash[g.name][hex(t)] = dict(reach='clean', via='explicit trusted Flash setup ABI', walked=0,
+                                        register_calls_not_followed=0, own=False)
         # Direct branches out of the code that no entry reaches are refused (dead tails), after the flash rules.
         reach_all = set().union(*(p for p, _ in reached.values())) if reached else set()
         for pc, kind, t in _direct_branches(code, base):
@@ -1148,6 +1183,9 @@ def verify(stock, candidate, stage, *, recipe_data=None, pinned=True, extra=()):
         need(not probs, f'{name}: {probs}')
         # (and the composed groups' restore callbacks, which the card-detect task calls in a restore pass)
         cb = set(restore_cbs.values()) | set(publish_cbs.values()) | set(break_cbs.values())
+        for g in groups:
+            if g.id == 15 and 'z63_g15_poll' in gsym[g.name]:
+                cb.add(gsym[g.name]['z63_g15_poll'])
         need(ext <= set(core_calls) | cb, f'{name}: calls {sorted(hex(x) for x in ext - set(core_calls) - cb)} outside the allowlist')
         need(bound <= CARD_STACK, f'{name}: card-detect stack bound {bound} above {CARD_STACK}')
         card[name] = bound

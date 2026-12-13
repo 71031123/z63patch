@@ -19,6 +19,6 @@ SITE = Site(
     adapter='z63_site_lv_display', source='native/arm_time/sites/lv_display.c',
     cls='A', wrapper='C', set='lv_display.view', rank=1, needs_q=True,
     stock_calls={'stock_lv_display': 0x40f107ec},
-    order=(('pre', 9), ('post', 10)),
+    order=(('pre', 9), ('post', 10), ('post', 15)),
     link=False,
     purpose='LV display thunk tail 0x40EA9934 -> b z63_site_lv_display (G9 pre, stock builder once, G10 post)')

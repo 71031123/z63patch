@@ -274,7 +274,7 @@ STAGES[_OG_HEVCL_STAGE] = ('marker', 'menu_oghevcl', _HEVCL.name)
 # option being out, its recording-end event also puts G7's squeezed 3:2 rows back to G7's squeezed
 # standby rows: ogv_dq_stop).
 from . import ALL2_STAGE as _ALL2_STAGE, all2_variant as _all2_variant   # noqa: E402
-_ALL2 = _all2_variant(_hevc_variant(large=True, base=GROUP), name='open_gate_all2')
+_ALL2 = _all2_variant(_hevc_variant(ten=True, base=GROUP), name='open_gate_all2')
 VARIANTS += (_ALL2,)
 STAGES[_ALL2_STAGE] = ('marker', 'menu_all2', 'indicators_all2', 'prores_all2', 'h265_all2', 'nraw_all2', 'desqueeze_all2',
-                       'log_all2', 'viewassist_all2', _ALL2.name, 'precapture_raw', 'nlognr', 'blacklevel_seq_optin_all2')
+                       'log_all2', 'viewassist_all2', _ALL2.name, 'precapture_raw', 'nlognr', 'blacklevel_seq_optin_all2', 'zhfont', 'probe')

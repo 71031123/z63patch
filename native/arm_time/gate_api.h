@@ -165,6 +165,10 @@ static inline void z63g_act_leave(uint64_t p,uint32_t group) {
  * callbacks done (R-G10-1: bits 16-31, core CAS). */
 #define Z63_PUBCB_OFF  0xc40u
 #define Z63_ENTRY_OFF  0xc48u
+#define Z63_P15_OFF    0xc50u
+#define Z63_P15_OFF    0xc50u
+#define Z63_P15_OFF    0xc50u
+#define Z63_P15_OFF    0xc50u
 #define Z63_RAISE_OFF  0xc4cu
 static inline uint64_t z63g_effective(uint64_t p) {
     z63g_dmb();
@@ -269,6 +273,14 @@ static inline uint32_t z63g_replace_high(uint64_t a,uint32_t from,uint32_t to) {
 #define Z63_STATE_G6   0x9a0u   /* 8 B: +0 anchor value word */
 #define Z63_STATE_G8   0x9a8u   /* 8 B: +0 anchor value word */
 #define Z63_STATE_G11  0x920u   /* 128 B: RAW pre-capture frame table */
+#define Z63_STATE_G14  0x910u   /* 8 B: zhfont atomic load state + diag */
+#define Z63_STATE_G15  0x918u   /* 8 B: native diagnostic probe & trace state */
+#define Z63_STATE_G14  0x910u   /* 8 B: zhfont atomic load state + diag */
+#define Z63_STATE_G15  0x918u   /* 8 B: native diagnostic probe & trace state */
+#define Z63_STATE_G14  0x910u   /* 8 B: zhfont atomic load state + diag */
+#define Z63_STATE_G15  0x918u   /* 8 B: native diagnostic probe & trace state */
+#define Z63_STATE_G14  0x910u   /* 8 B: zhfont atomic load state + diag */
+#define Z63_STATE_G15  0x918u   /* 8 B: native diagnostic probe & trace state */
 #define Z63_STATE_BYTES_G2  112u
 #define Z63_STATE_BYTES_G4  8u
 #define Z63_STATE_BYTES_G6  8u
@@ -277,6 +289,14 @@ static inline uint32_t z63g_replace_high(uint64_t a,uint32_t from,uint32_t to) {
 #define Z63_STATE_BYTES_G9  8u
 #define Z63_STATE_BYTES_G10 64u
 #define Z63_STATE_BYTES_G11 128u
+#define Z63_STATE_BYTES_G14 8u
+#define Z63_STATE_BYTES_G15 8u
+#define Z63_STATE_BYTES_G14 8u
+#define Z63_STATE_BYTES_G15 8u
+#define Z63_STATE_BYTES_G14 8u
+#define Z63_STATE_BYTES_G15 8u
+#define Z63_STATE_BYTES_G14 8u
+#define Z63_STATE_BYTES_G15 8u
 /* Own state: z63g_state(p, Z63_STATE_Gn). Another group's state, read only:
  * z63g_peer_state(p, Z63_STATE_Gn) (const). Valid only with a page from z63g_page(); a group
  * writes only its own bytes, and only on the paths its declaration allows (stores=True). */

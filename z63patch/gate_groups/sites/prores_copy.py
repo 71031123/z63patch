@@ -19,6 +19,6 @@ SITE = Site(
     adapter='z63_site_prores_copy', source='native/arm_time/sites/prores_copy.c',
     cls='A', wrapper='C', set='', rank=0, needs_q=True,
     stock_calls={'stock_prores_copy': 0x40d223b4},
-    order=(('copy', 4), ('copy', 10)),
+    order=(('copy', 4), ('copy', 10), ('copy', 15)),
     addresses=(0x40d20dd8, 0x40d22178, 0x40d22834, 0x40d253b0), callee=0x40d223b4,
     purpose='ProRes rate-row copy call sites -> bl z63_site_prores_copy (stock copy once, then G4, G10)')

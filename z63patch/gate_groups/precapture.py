@@ -75,14 +75,38 @@ R_MARK = _code(MARK, ID_STEP, 'z63_g11_mark', 4, 'A',
 R_RELEASE = _code(RELEASE, FREE_E, 'z63_g11_release', 3, 'C',
                   'job teardown HE-strip free: bl 0x41045C14 -> a marked frame closed (count left), then the stock free')
 
+# ---- H.265 3:2 playback (C2.00's two playback hooks, hosted here because G10's slot is full) ----
+# Without them a 3840 x 2560 clip is played into a stock 2160-row 16:9 surface and the camera hangs
+# on the first playback. The stock entries moved +0x10 from C2.00's (0x40CF941C -> 0x40CF942C,
+# 0x40D04D78 -> 0x40D04D88); the four BL words are byte-identical to C2.00's, which identifies them.
+PB_DIMS, PB_DIMS_SITES = 0x40CF942C, (0x40CF8358, 0x40CF93CC)
+PB_RESCASE, PB_RESCASE_SITES = 0x40D04D88, (0x40CFABAC, 0x40CFBDD8)
+
+
+def _pb(at, callee, symbol, rank, purpose, stores=False):
+    return Code(address=at, old=bl_word(at, callee), symbol=symbol, link=True, cls='A', wrapper='C',
+                set='pc', rank=rank, needs_q=True, all_or_none=True, stores=stores, purpose=purpose)
+
+
+R_PB_DIMS = tuple(_pb(at, PB_DIMS, 'z63_g11_pb_dims', 6 + k,
+                      'H.265 3:2 playback dims call: bl 0x40CF942C -> the playback height word 2160 -> 2560 '
+                      '(0xA032E847E) while G10 holds a kind-2 clip', stores=True)
+                  for k, at in enumerate(PB_DIMS_SITES))
+R_PB_RESCASE = tuple(_pb(at, PB_RESCASE, 'z63_g11_pb_rescase', 6 + len(R_PB_DIMS) + k,
+                         'H.265 3:2 playback resource case: bl 0x40D04D88 -> case 2 for 3840x2560 instead '
+                         'of the 1080p default')
+                     for k, at in enumerate(PB_RESCASE_SITES))
+PB_RECORDS = R_PB_DIMS + R_PB_RESCASE
+PB_CALLS = {'stock_g11_pb_dims': PB_DIMS, 'stock_g11_pb_rescase': PB_RESCASE}
+
 STAGES = {}
 
 GROUP = Group(
     id=ID, name='precapture', title='RAW pre-capture (C15/C30), stage 2: keep and re-store, cap 0',
     source='native/arm_time/groups/precapture.c',
     slot=SLOT,
-    records=(R_RESTORE, R_KEEP),
-    stock_calls={'stock_free_e': FREE_E, 'stock_now': NOW},
+    records=(R_RESTORE, R_KEEP) + PB_RECORDS,
+    stock_calls={'stock_free_e': FREE_E, 'stock_now': NOW, **PB_CALLS},
     defines=('-DZ63_PC_STAGE=2', '-DZ63_PC_CAP=0', f'-DZ63_PC_TX={PC_TX}u'),
     state=STATE,
     replay_tests=('tests/test_arm_time_s7_precapture.py',),
@@ -90,12 +114,12 @@ GROUP = Group(
 
 VARIANTS = (
     dataclasses.replace(GROUP, name='precapture_mark', title='RAW pre-capture, stage 3: mark, keep, re-store, release (no fill)',
-                        records=(R_RESTORE, R_KEEP, R_RELEASE, R_MARK),
+                        records=(R_RESTORE, R_KEEP, R_RELEASE, R_MARK) + PB_RECORDS,
                         stock_calls={**GROUP.stock_calls, 'stock_id_step': ID_STEP},
                         defines=('-DZ63_PC_STAGE=3', f'-DZ63_PC_TX={PC_TX}u')),
     dataclasses.replace(GROUP, name='precapture_raw', title='RAW pre-capture, stage 4: mark, keep, re-store, fill, release',
                         records=(R_RESTORE, R_KEEP, R_RELEASE, dataclasses.replace(R_REDIRECT, rank=4),
-                                 dataclasses.replace(R_MARK, rank=5)),
+                                 dataclasses.replace(R_MARK, rank=5)) + PB_RECORDS,
                         stock_calls={**GROUP.stock_calls, 'stock_id_step': ID_STEP, 'stock_entry': ENTRY},
                         defines=('-DZ63_PC_STAGE=4', f'-DZ63_PC_TX={PC_TX}u')))
 

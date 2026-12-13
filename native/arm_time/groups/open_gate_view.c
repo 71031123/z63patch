@@ -66,6 +66,7 @@
 
 /* The state this pass wants: 1 only at a record-start pass of an admitted session (see above). */
 static u32 ogv_want(u64 p,u32 rec) {
+    if(hv_preview(p)&&og_ld16(0xa0298eca2ull)!=1140u)return 1u;
     if(rec||z63g_ld32(OGV_LV_MODE)!=OGV_MODE_REC)return 0;
     if(z63g_phase(p,G10)!=Z63_LIVE||z63g_phase(p,2u)!=Z63_LIVE)return 0;
     if(z63g_ld32(OG_MOVIE_WORD)!=1u||z63g_ld32(OG_MOVIE_WORK)||z63g_ld32(OG_MOVIE_OUT)||!og_running_movie())return 0;
@@ -127,6 +128,8 @@ static void ogv_dq_stop(void) {
 #endif
 u64 g10_ogv_stop(OG_ARGS) {
     u64 p=z63g_page();
+    if((u32)a0==OGV_STOP_EVENT&&p&&hv_preview(p)&&og_ld16(0xa0298eca2ull)!=1140u)
+        return stock_ogv_mode(OG_PASS);
     if((u32)a0==OGV_STOP_EVENT&&p&&z63g_act_enter(p,G10)) {
         if(og_st(p)[OGV_REC]==1u) {
             if(z63g_ld64(OGV_WINDOW)==OGV_RECT(0u,OGV_Y1_32))

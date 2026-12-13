@@ -42,6 +42,11 @@ independent checks are in z63patch/verify_arm_time.py.
 """
 import hashlib
 import json
+import os
+import os
+import os
+import os
+import os
 import struct
 import subprocess
 import tempfile
@@ -62,7 +67,9 @@ ANCHOR=0x40194FF0
 GUARD_RESERVATION=(0x40194F00,0x40195000)   # 0x40194180..0x40194F00 is left free
 W3=(0x40168000,0x40195000)                   # small text window copied to RAM (W3)
 HOOK,HOOK_RETURN,POLL=0x4032768C,0x40327690,0x403277C0
-DETECT_SAMPLE=0xA0305DAA5      # slot record 0 (CFexpress) current sample
+CARD_SLOT=int(os.environ.get('Z63_CARD_SLOT','0'))
+if CARD_SLOT not in (0,1):raise ValueError('Z63_CARD_SLOT must be 0 or 1')
+DETECT_SAMPLE=0xA0305DAA5+12*CARD_SLOT  # slot 0 CFexpress (+5) or slot 1 SD (+17)
 CARD_PRESENT=1                 # settled in the emulator: 1 with a card, 0 without
 MAGIC=b'Z63GATE1'
 VERSION=1
@@ -157,9 +164,10 @@ def guard_words(entry,build_id):
     """The 23-instruction guard of design 5.3, its alignment word and literals (112 bytes)."""
     g=GUARD;at=lambda i:g+4*i
     stock=at(22);literals=g+96
-    w=[0xD2800000|(0xDAA5<<5)|16,                  # movz x16,#0xdaa5
-       0xF2A00000|(0x0305<<5)|16,                  # movk x16,#0x305,lsl #16
-       0xF2C00000|(0x000A<<5)|16,                  # movk x16,#0xa,lsl #32   -> 0xA0305DAA5
+    dlo,dmid,dhi=DETECT_SAMPLE&0xFFFF,(DETECT_SAMPLE>>16)&0xFFFF,(DETECT_SAMPLE>>32)&0xFFFF
+    w=[0xD2800000|(dlo<<5)|16,                     # movz x16,#dlo
+       0xF2A00000|(dmid<<5)|16,                    # movk x16,#dmid,lsl #16
+       0xF2C00000|(dhi<<5)|16,                     # movk x16,#dhi,lsl #32   -> DETECT_SAMPLE
        0x39400000|(16<<5)|17,                      # ldrb w17,[x16]
        0x7100001F|(CARD_PRESENT<<10)|(17<<5),      # cmp w17,#CARD_PRESENT
        bcond(at(5),stock,1),                       # b.ne stock

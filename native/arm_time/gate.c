@@ -145,7 +145,15 @@ typedef uint8_t u8;typedef uint16_t u16;typedef uint32_t u32;typedef uint64_t u6
 #define ANCHOR            0x40194ff0ull
 #define RANGE_LO          0x401a0000ull
 #define HEADER            0x401fff00ull
-#define DETECT            0xa0305daa0ull /* +0 enable; slot record 0 at +4: +1 sample, +8 event sent */
+#ifndef Z63_CARD_SLOT
+#define Z63_CARD_SLOT 0
+#endif
+#if Z63_CARD_SLOT != 0 && Z63_CARD_SLOT != 1
+#error "Z63_CARD_SLOT must be 0 or 1"
+#endif
+#define DETECT            0xa0305daa0ull /* +0 enable; slot 0 CFexpress (+5/+12), slot 1 SD (+17/+24) */
+#define DETECT_SAMPLE_OFF (5u + 12u * (u32)(Z63_CARD_SLOT))
+#define DETECT_EVENT_OFF  (12u + 12u * (u32)(Z63_CARD_SLOT))
 #define CAPTURE_WORK      0xa048bb044ull
 #define MOVIE_WORK        0xa03324ce0ull
 #define MOVIE_OUTSTANDING 0xa03324dc8ull
@@ -932,6 +940,16 @@ NOINLINE static u64 page_prepare(u32 requested,u32 groups,u32 deferred) {
     s->version=7;s->self=p;s->build=R64(HEADER+8);s->groups=groups;
     __atomic_store_n(&s->magic,STATE_MAGIC,__ATOMIC_RELEASE);
     u64 g=p+GATE_OFF;
+#ifdef Z63_G15_POLL
+    if((groups>>15)&1u) {
+        u64 p15=heap_page();
+        if(p15&&page_like(p15)&&data_identity(p15)) {
+            volatile u8 *d15=(volatile u8 *)(uintptr_t)p15;
+            for(u32 i=0;i<4096;i++)d15[i]=0;
+            W64(p+Z63_P15_OFF,p15);
+        }
+    }
+#endif
     W64(g+G_SELF,p);W64(g+G_BUILD,R64(HEADER+8));
     W32(g+G_REQUESTED,requested);W32(g+G_DROPPED,requested&~groups&~deferred);W32(p+DEFER_OFF,deferred);
     st_rel32(g+G_WORD,P_CLOSED);
@@ -956,7 +974,7 @@ NOINLINE static u32 working(void) {
     return R32(CAPTURE_WORK)|R32(MOVIE_WORK)|R32(MOVIE_OUTSTANDING)|R32(STILLS_HISTORY)|(R64(STILLS_WRITER)!=0);
 }
 static int settled_common(void) {
-    return R8(DETECT)==1&&R8(DETECT+5)==Z63_CARD_PRESENT&&R8(DETECT+12)==1&&!working()&&
+    return R8(DETECT)==1&&R8(DETECT+DETECT_SAMPLE_OFF)==Z63_CARD_PRESENT&&R8(DETECT+DETECT_EVENT_OFF)==1&&!working()&&
            !(R32(UPDATER_BUSY)&0x400u)&&!updating();
 }
 /* The GUI terms: 0 the arming views may proceed (both switches off, or a sane object showing the
@@ -985,16 +1003,18 @@ NOINLINE static int qm(void) {
  * both views the GUI must show the shooting screen with the i-menu closed (gui_state): G10 part
  * IM's data and Value16 records are i-menu tables, so an open i-menu counts as a menu open, as the
  * pipeline state does for the main menu. Stage 2 and the warm arming use view() too. */
+/* Silent Mode: Nikon Z6III uses pipeline class 13/14 for silent photo LV alongside class 5 */
+static inline int photo_class(u32 c){return c==5u||c==13u||c==14u;}
 NOINLINE static u32 view(void) {
     if(!settled_common()||gui_state())return 0;      /* GUI: shooting screen, i-menu closed */
-    return R32(PIPELINE_STATE)==2&&R32(PIPELINE_CLASS)==5?1u:qm()?2u:0u;
+    return R32(PIPELINE_STATE)==2&&photo_class(R32(PIPELINE_CLASS))?1u:qm()?2u:0u;
 }
 /* The publication poll's native idle (3.4): the pipeline running (state 2) and not playback
  * (class 12), nothing captured or recorded. */
 static int native_idle(void){return R32(PIPELINE_STATE)==2&&R32(PIPELINE_CLASS)!=12&&!working();}
 /* Q (D-4): settled photo live view, no card terms. */
 static int quiet(void) {
-    return R32(PIPELINE_STATE)==2&&R32(PIPELINE_CLASS)==5&&R32(MOVIE_VIEW)!=1&&!working();
+    return R32(PIPELINE_STATE)==2&&photo_class(R32(PIPELINE_CLASS))&&R32(MOVIE_VIEW)!=1&&!working();
 }
 /* The declared quiescence terms of the groups in `groups` (beyond Q): word & mask equal to
  * value (op 0) or different from it (op 1). */
@@ -1048,19 +1068,33 @@ CARD static u32 crc32(u64 at,u64 n) {
 }
 CARDI static u64 le64(const u8 *p){u64 v=0;for(u32 i=0;i<8;i++)v|=(u64)p[i]<<(8*i);return v;}
 CARDI static u32 le32(const u8 *p){u32 v=0;for(u32 i=0;i<4;i++)v|=(u32)p[i]<<(8*i);return v;}
-/* The mask may name any group of this build and must name the infrastructure (bit 0). */
+/* Accept both v1 (Z63ARM\0\1, reserved 24..59 == 0) and v2 (Z63ARM\0\2, sha256 at 24..55, reserved 56..59 == 0). */
 CARD static int arm_file_valid(const u8 *b) {
-    static const u8 magic[8]={'Z','6','3','A','R','M',0,1};
-    for(u32 i=0;i<8;i++)if(b[i]!=magic[i])return 0;
+    static const u8 magic[7]={'Z','6','3','A','R','M',0};
+    for(u32 i=0;i<7;i++)if(b[i]!=magic[i])return 0;
+    u32 ver=b[7];
+    if(ver!=1u&&ver!=2u)return 0;
     if(le64(b+8)!=R64(HEADER+8))return 0;
     u64 groups=le64(b+16);
     if(!groups||(groups&~(u64)Z63_GROUPS)||!(groups&1u))return 0;
-    if(le32(b+24))return 0;
-    for(u32 i=28;i<60;i++)if(b[i])return 0;
+    if(ver==1u){
+        if(le32(b+24))return 0;
+        for(u32 i=28;i<60;i++)if(b[i])return 0;
+    } else {
+        if(le32(b+56))return 0;
+    }
     return crc32((u64)(uintptr_t)b,60)==le32(b+60);       /* the same CRC-32 as over the range (one copy, for size) */
 }
 CARD static int read_arm_file(u8 b[72]) {
+#if Z63_CARD_SLOT == 1
+    static const char path[]="B:\\Z63ARM.BIN";
+#else
+#if Z63_CARD_SLOT == 1
+    static const char path[]="B:\\Z63ARM.BIN";
+#else
     static const char path[]="A:\\Z63ARM.BIN";
+#endif
+#endif
     int fd=stock_fs_open(path,0,0x20);
     if(fd<0)return 0;
     u32 count=0;
@@ -1777,6 +1811,12 @@ NOINLINE static void break_callbacks(u64 page,u32 broken) {
     if(done)(void)x_cas32(a,w,w|done);     /* lost (a raise meanwhile): run again, idempotent */
 }
 #endif
+#ifdef Z63_G15_POLL
+void z63_g15_poll(u64 page);
+#endif
+#ifdef Z63_G15_POLL
+void z63_g15_poll(u64 page);
+#endif
 static void gate_poll(u64 page) {
     u64 G=page+GATE_OFF;
     u32 g=gate_word(page),ph=PHASE(g),reason=REASON(g),broken=BROKEN(g);
@@ -1793,13 +1833,19 @@ static void gate_poll(u64 page) {
 #endif
             if(b&&!why)why=R_SELF;
         }
-        u32 out=R8(DETECT)==1&&R8(DETECT+5)!=Z63_CARD_PRESENT?R32(G+G_CARDOUT)+1:0;
+        u32 out=R8(DETECT)==1&&R8(DETECT+DETECT_SAMPLE_OFF)!=Z63_CARD_PRESENT?R32(G+G_CARDOUT)+1:0;
         W32(G+G_CARDOUT,out);
         if(!why&&out>=CARD_OUT_POLLS)why=R_CARD;
 #if STAGE2
         if(!why&&stage2(page))return;
 #endif
-        if(!why) {publish(page);s->polls=s->polls+1;return;}
+        if(!why) {
+            publish(page);
+#ifdef Z63_G15_POLL
+            if((R32(page+STATE_OFF+28)&(1u<<15))&&!(broken&(1u<<15)))z63_g15_poll(page);
+#endif
+            s->polls=s->polls+1;return;
+        }
         flip(page,why,broken|b);
 #if Z63_BREAKCB_COUNT
         break_callbacks(page,broken|b);

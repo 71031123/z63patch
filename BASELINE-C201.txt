@@ -1,0 +1,27 @@
+# z63patch C2.01 source baseline -- the fork's only authoritative baseline.
+#
+# This is NOT the upstream v0.2.1-c201 release list. That one is RELEASE-HASHES.txt plus
+# RELEASE-HASHES.txt.sig, signed by the upstream author (see .github/allowed_signers), and
+# it describes upstream's v0.2.1-c201 artefacts. Do not edit either of those to match this
+# file: this fork's build is a different set of bytes and must not inherit his signature.
+#
+# Frozen      : 2026-12-13, tag v0.2.2-c201
+# Stage/target: s7-all2 / c201
+# build_id    : 748609972a0ac000
+# Baseline doc: docs/BASELINE-C201.md
+#
+# Hardware-verified state at freeze time:
+#   H.265 10-bit 4K 3:2 (3840x2560 30p) standby is true 3:2, recording produces a valid
+#   10-bit HEVC clip, and in-camera playback of that clip completes. Confirmed on camera
+#   2026-12-13 (reported by the operator; no probe log was captured for that run).
+#
+# Recompute with:  sha256sum <file>          (POSIX)
+#                  Get-FileHash -Algorithm SHA256 <file>   (PowerShell)
+#
+# SD slot 2 hot-load payload -- B:\Z63PATCH.BIN and B:\Z63ARM.BIN
+6AC8D4D7A09EDC137DB1218A2FC84C6EEC509087C0C7E2B03859D38ABED81F7C  Z63PATCH.BIN
+00F0B6055C460F524781200EEEC260A8B370EB8767C61DDDEE5951E66F8393FE  Z63ARM.BIN
+E7C3BEDAF0F6CD80E5BE86B122879ED4CF606AE16787FF6F4B4294AF2A4FF57C  package_manifest.json
+# The Flash card-loader (SAPP, NOR units [12, 25]), its cardloader_manifest.json and the
+# Flashable main image are built and pinned in the card-loader repository, not here.
+# Only the SD slot 2 payload above is pinned by this file.

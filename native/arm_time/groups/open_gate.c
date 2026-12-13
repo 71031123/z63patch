@@ -172,7 +172,14 @@ static inline __attribute__((always_inline)) u32 og_plan_kind_i(u64 p) {
     if(!p||!z63g_phase(p,G10))return 0;
     if(z63g_ld32(OG_MOVIE_WORD)!=1u&&!(og_st(p)[OG_MPLAN]&&og_running_movie()))return 0;
     u32 k=og_st(p)[OG_KIND];
-    return k==6u||k==4u?k:0u;
+    /* C2.00's set, exactly: 6 = N-RAW 6K, 4 = N-RAW 4K, 2 = H.265 4K 3:2, 7 = H.265 4.8K 3:2.
+     * C2.01 used to carry only 6 and 4 here and drove H.265 through a separate hv_preview path
+     * that had to hold the TENC pool and a reservation handle before any geometry hook would act.
+     * That second path is what black-screened the camera on entry: when the pool conditions were
+     * not all true the hooks stayed stock in silence, the ISP fed 16:9 into a 3:2 encoder, and the
+     * pipeline never came back. H.265 3:2 is a plan kind, as it is in C2.00, so the same latch,
+     * the same tables and the same applier drive it and there is no extra precondition to miss. */
+    return k==6u||k==4u||k==2u||k==7u?k:0u;
 }
 __attribute__((noinline)) u32 og_plan_kind(u64 p){return og_plan_kind_i(p);}
 /* The wanted kind: the old-layout predicate (og_size_word) on the STORED word. og_size_word decodes
@@ -189,35 +196,135 @@ static void og_mode(u64 p,u32 m){if(og_st(p)[OG_MPLAN]!=m)og_put8(p,OG_MPLAN,m);
 static void og_latch(u64 p,u32 k,u32 m) {
     if(!m)og_mode(p,0);
     og_put8(p,OG_KIND,k);
-    og_put16(p,OG_ROWS,k==6u?4040u:k==4u?2692u:0u);
-    og_put16(p,OG_WIDTH,k==6u?6060u:k==4u?4040u:0u);
+    /* C2.00's rows/width for every kind, H.265 included: 2 and 7 are 6064 x 4040 readout kinds.
+     * C2.01 wrote 0 for them, so anything reading OG_ROWS/OG_WIDTH (G7, the budget cap) saw an
+     * H.265 3:2 session as "no open gate". */
+    og_put16(p,OG_ROWS,(k==6u||k==2u||k==7u)?4040u:k==4u?2692u:0u);
+    og_put16(p,OG_WIDTH,k==6u?6060u:(k==2u||k==7u)?6064u:k==4u?4040u:0u);
+    /* Multi-core ARM64: publish OG_KIND/OG_ROWS/OG_WIDTH before the active flag. A reader core that
+     * observes OG_ACTIVE == 1 (with its ACQUIRE fence, below) must already see the initialized
+     * fields, never OG_ACTIVE == 1 with uninitialized kind/rows/width. */
+    __atomic_thread_fence(__ATOMIC_RELEASE);
     og_put8(p,OG_ACTIVE,k!=0u);
     if(m)og_mode(p,1);
 }
 
+#ifdef Z63_OG_HEVC
+static __attribute__((noinline)) u32 hv_preview(u64 p);
+#endif
+
 /* ---- og_sync tables (old og_sync; disarm sanitiser in open_gate.py SANITISE) ----
  * Each word is exchanged only between its stock and open-gate value; any other content is left
  * and reported in state +2 (OG_SYNC_FOREIGN): the plan post-fix then keeps the record stock. */
-static u32 og_swap(u64 a,u32 stock,u32 open,u32 on) {
+static __attribute__((noinline)) u32 og_swap(u64 a,u32 stock,u32 open,u32 on) {
     u32 want=on?open:stock,other=on?stock:open,v=og_ld16(a);
     if(v==want)return 0;
     if(v==other&&og_cas16(a,other,want))return 0;
     return og_ld16(a)==want?0u:1u;
 }
-__attribute__((noinline)) void og_sync(u64 p,u32 k) {
-    u32 bad=0;
-    bad|=og_swap(0xa02bc7944ull,3432,4040,k!=0);   /* RAW stream source rows, area 3 */
-    bad|=og_swap(0xa02bc7970ull,3432,4040,k!=0);   /* readout rows, area 3 */
+#ifdef Z63_OG_HEVC
+#define OG_HV_TABLES(X) \
+    X(0xa02bc4eeeull,2160u,2560u) \
+    X(0xa02bc4efeull,2160u,2560u) \
+    X(0xa02bc4f1eull,2160u,2560u) \
+    X(0xa02bc7918ull,3560u,4168u) \
+    X(0xa02bc7b94ull,3240u,3840u) \
+    X(0xa02bc7b98ull,306u,362u) \
+    X(0xa02bc7b9cull,3432u,4040u) \
+    X(0xa02bc7ba0ull,3432u,4040u) \
+    X(0xa02bc7ba4ull,306u,362u) \
+    X(0xa02bc7ba8ull,3432u,4040u) \
+    X(0xa02bc7bacull,2160u,2560u) \
+    X(0xa02bc7bb0ull,2160u,2560u) \
+    X(0xa02bc7bbcull,3432u,4040u) \
+    X(0xa02bc7bc0ull,3432u,4040u) \
+    X(0xa02bc7bc8ull,3432u,4040u) \
+    X(0xa02bc7bccull,2160u,2560u) \
+    X(0xa02bc7bd0ull,2160u,2560u) \
+    X(0xa02bc7df8ull,3240u,3840u) \
+    X(0xa02bc7dfcull,306u,362u) \
+    X(0xa02bc7e00ull,3432u,4040u) \
+    X(0xa02bc7e04ull,3432u,4040u) \
+    X(0xa02bc7e08ull,306u,362u) \
+    X(0xa02bc7e0cull,3432u,4040u) \
+    X(0xa02bc7e10ull,2160u,2560u) \
+    X(0xa02bc7e14ull,2160u,2560u) \
+    X(0xa02bc7e18ull,2160u,2560u) \
+    X(0xa02bc7e24ull,3432u,4040u) \
+    X(0xa02bc7e28ull,3432u,4040u) \
+    X(0xa02bc7e30ull,3432u,4040u) \
+    X(0xa02bc7e34ull,2160u,2560u) \
+    X(0xa02bc7e38ull,2160u,2560u) \
+    X(0xa02bc7e3cull,2160u,2560u) \
+    X(0xa02bc8146ull,3240u,3840u) \
+    X(0xa02bc814aull,14u,4u) \
+    X(0xa02bc8228ull,306u,362u) \
+    X(0xa02bc822cull,14u,4u)
+#define OG_HV_LAYOUT(X) \
+    X(0xa02b5fc7cull,0x031c0400u,0x031c0000u) \
+    X(0xa02b5fc80ull,0x009f3400u,0x00c70000u) \
+    X(0xa02b5fc84ull,5u,4u) \
+    X(0xa02b5f270ull,0x00fd2000u,0x012c0000u)
+#endif
+#ifdef Z63_OG_HEVC
+static __attribute__((noinline)) u32 og_swap32(u64 a,u32 stock,u32 open,u32 on) {
+    u32 want=on?open:stock,v=z63g_ld32(a);
+    if(v==want)return 0;
+    if(v==(on?stock:open)&&z63g_cas32(a,v,want))return 0;
+    return z63g_ld32(a)==want?0u:1u;
+}
+#endif
+__attribute__((noinline)) static void og_sync_tables(u64 p,u32 k) {
+    u32 bad=0,hv=0;
+#ifdef Z63_OG_HEVC
+    /* H.265 3:2 is a KIND now, the way it is in C2.00: k == 2 (3840x2560 from the UHD slots) and
+     * k == 7 (4800x3200 from the 5.4K slots). Bit 4 (0x10) is still accepted for the preview path
+     * that runs before a kind is latched, so an H.265 preview still pulls the tables in. */
+    hv=(k&0x10u)!=0u||k==2u||k==7u;k&=15u;
+#define HV_SYNC(a,s,o) bad|=og_swap(a,s,o,hv);
+    OG_HV_TABLES(HV_SYNC)
+#undef HV_SYNC
+#define HV_SYNC32(a,s,o) bad|=og_swap32(a,s,o,hv);
+    OG_HV_LAYOUT(HV_SYNC32)
+#undef HV_SYNC32
+#endif
+    bad|=og_swap(0xa02bc7944ull,3432,4040,k!=0||hv);   /* RAW stream source rows, area 3 */
+    bad|=og_swap(0xa02bc7970ull,3432,4040,k!=0||hv);   /* readout rows, area 3 */
     bad|=og_swap(0xa0298eebeull,3432,4038,k==4);   /* 4K reduction record: input rows (+2) */
     bad|=og_swap(0xa0298f05aull,3432,4038,k==4);   /* 4K vertical block input rows (+0x19E) */
     bad|=og_swap(0xa0298f0b0ull,2288,2692,k==4);   /* 4K vertical block output rows (+0x1F4) */
-    bad|=og_swap(0xa02bc820eull,3432,4040,k!=0);   /* size function rectangle rows (+0x4A) */
+    bad|=og_swap(0xa02bc820eull,3432,4040,k!=0||hv);   /* size function rectangle rows (+0x4A) */
     bad|=og_swap(0xa02bc80f2ull,3402,4032,k==6);   /* 6K active rows */
     bad|=og_swap(0xa02bc80faull,14,4,k==6);        /* 6K active top */
     bad|=og_swap(0xa02bc8112ull,2268,2688,k==4);   /* 4K active rows */
     bad|=og_swap(0xa02bc811aull,10,2,k==4);        /* 4K active top */
-    u32 s=k|(bad?OG_SYNC_FOREIGN:0u);
+    /* The three 3402 -> 4032 active-crop rows, synced for EVERY open-gate kind.
+     * C2.00's real-hardware-verified og_sync_all() synced these for all kinds and its notes say
+     * the shared active crop table "affected N-RAW 6K too until synced" -- leaving it at 3402
+     * while the canvas is 4040 stretches the frame vertically by 4040/3402 = 1.1875x, which is
+     * the stretch the C2.00 notes record as 1.185x. They were gated on hv (H.265 sessions only),
+     * so an N-RAW 6K session never moved them. Both kinds now share the condition k!=0||hv,
+     * exactly like the area-3 rows above. To roll back, delete these three lines and re-add the
+     * X(...) entries to OG_HV_TABLES; og_unsync follows the same list automatically. */
+    bad|=og_swap(0xa02bc799cull,3402,4032,k!=0||hv);   /* shared active crop (C2.00 0xA02BC2D0A) */
+    bad|=og_swap(0xa02bc8142ull,3402,4032,k!=0||hv);   /* size table rows (C2.00 0xA02BC34B0) */
+    bad|=og_swap(0xa02bc814eull,3402,4032,k!=0||hv);   /* size table rows */
+    u32 s=k|(hv?0x10u:0u)|(bad?OG_SYNC_FOREIGN:0u);
     if(og_st(p)[OG_SYNC_STATE]!=s)og_put8(p,OG_SYNC_STATE,s);
+}
+
+inline __attribute__((always_inline)) void og_sync(u64 p,u32 k) {
+#ifdef Z63_OG_HEVC
+    /* H.265 3:2 preview (no kind latched yet) is the ONLY case that may take the 36 H.265 table
+     * rows. k != 0 means the applier already decided a kind (6/4 = N-RAW), so the tables are being
+     * put to an N-RAW shape; injecting hv there made the switch race rewrite the N-RAW rows with
+     * the H.265 values (3432 -> 4040) and the recorded frame came out 16:9 stretched. Guard on
+     * k == 0 as well as the slot/kind tests inside hv_preview, which both lag behind the setting
+     * for one re-plan step. The three 3402 -> 4032 active-crop rows are no longer in this list:
+     * they are synced for every kind inside og_sync_tables, so they do not depend on hv. */
+    if(k==0u&&hv_preview(p)&&z63g_ld32(OG_MOVIE_WORD)==1u)k|=0x10u;
+#endif
+    og_sync_tables(p,k);
 }
 
 /* ---- site nraw_budget, role decide (G10 first) ----
@@ -375,12 +482,20 @@ __attribute__((noinline)) static u32 og_fix_pair(u32 i,const struct z63_nraw_row
 /* The og_sync tables back to stock (the design's sanitise list, run here rather than as core
  * Sanitise entries: ten entries would cost 400 B of core table and leave the composed core below
  * its 1,024 B margin). 0 stock, 1 a CAS lost, 2 a value that is neither known one (left). */
-static u32 og_unsync_word(u64 a,u32 stock,u32 open) {
+static __attribute__((noinline)) u32 og_unsync_word(u64 a,u32 stock,u32 open) {
     u32 v=og_ld16(a);
     if(v==stock)return 0;
     if(v!=open)return 2;
     return og_cas16(a,open,stock)?0u:1u;
 }
+#ifdef Z63_OG_HEVC
+static __attribute__((noinline)) u32 og_unsync32(u64 a,u32 stock,u32 open) {
+    u32 v=z63g_ld32(a);
+    if(v==stock)return 0;
+    if(v!=open)return 2;
+    return z63g_cas32(a,open,stock)?0u:1u;
+}
+#endif
 __attribute__((noinline)) static u32 og_unsync(void) {
     u32 r=0;
     r|=og_unsync_word(0xa02bc7944ull,3432,4040);
@@ -393,6 +508,19 @@ __attribute__((noinline)) static u32 og_unsync(void) {
     r|=og_unsync_word(0xa02bc80faull,14,4);
     r|=og_unsync_word(0xa02bc8112ull,2268,2688);
     r|=og_unsync_word(0xa02bc811aull,10,2);
+    /* The three active-crop rows moved out of OG_HV_TABLES so every kind syncs them; the restore
+     * must list them here or an N-RAW session would leave 4032 behind. */
+    r|=og_unsync_word(0xa02bc799cull,3402,4032);
+    r|=og_unsync_word(0xa02bc8142ull,3402,4032);
+    r|=og_unsync_word(0xa02bc814eull,3402,4032);
+#ifdef Z63_OG_HEVC
+#define HV_UNSYNC(a,s,o) r|=og_unsync_word(a,s,o);
+    OG_HV_TABLES(HV_UNSYNC)
+#undef HV_UNSYNC
+#define HV_UNSYNC32(a,s,o) r|=og_unsync32(a,s,o);
+    OG_HV_LAYOUT(HV_UNSYNC32)
+#undef HV_UNSYNC32
+#endif
     return r;
 }
 /* The run-time words to stock (tables, then the global row): 0 done, 1 a CAS lost (again
@@ -513,17 +641,20 @@ static inline __attribute__((always_inline)) u32 og_replan_ok(u64 p,u32 lower) {
  * form, latch and plan mode to 0 first, a barrier, then the tables to stock, before the stock
  * applier and the plan it starts (per-frame rule: the plan post-fix never lowers, so this applier
  * call is where a held plan ends in movie view). */
-__attribute__((noinline)) u32 og_replan_step(u64 p) {
-    if(!og_replan_ok(p,1))return 0x100u;
+__attribute__((used,noinline,minsize)) void g10_replan_c(void) {
+    u64 p=z63g_page();
+    if(!p||!og_replan_ok(p,1))return;
     u32 ph=z63g_act_enter(p,G10);
-    if(!ph)return 0x100u;
+    if(!ph)return;
     u32 want=0x100u;
     if(z63g_ld32(OG_MOVIE_WORD)==1u) {
         if(ph==Z63_LIVE) {
             want=og_st(p)[OG_PLAN_MARK]?0u:og_stored_kind(p);   /* = og_rule_replan_kind (G7's prediction) plus the stale marks */
             og_sync(p,want);
             if(og_st(p)[OG_SYNC_STATE]&OG_SYNC_FOREIGN) {og_sync(p,0);want=0;}
-            if(og_st(p)[OG_KIND]!=want||og_st(p)[OG_ACTIVE]!=(want!=0u)||!og_st(p)[OG_MPLAN])og_latch(p,want,1);
+            u32 active=og_st(p)[OG_ACTIVE];
+            __atomic_thread_fence(__ATOMIC_ACQUIRE);
+            if(og_st(p)[OG_KIND]!=want||active!=(want!=0u)||!og_st(p)[OG_MPLAN])og_latch(p,want,1);
             og_put8(p,OG_REPLAN_LAST,0x80u|want);
             if(og_st(p)[OG_TWIN])og_put8(p,OG_TWIN,0);
             if(og_st(p)[OG_PLAN_MARK])og_put8(p,OG_PLAN_MARK,0);
@@ -537,14 +668,6 @@ __attribute__((noinline)) u32 og_replan_step(u64 p) {
         if(og_st(p)[OG_PLAN_MARK])og_put8(p,OG_PLAN_MARK,0);
     }
     z63g_act_leave(p,G10);
-    return want;
-}
-/* The record's adapter: x0-x8 kept on the stack around the C step, then a tail branch to the stock
- * applier (the verifier's allowed tail: the replaced call's target), so the applier runs with the
- * caller's x0-x8, x30 (= 0x40F68200) and sp exactly as from the stock BL. */
-__attribute__((used)) void g10_replan_c(void) {
-    u64 p=z63g_page();
-    if(p)og_replan_step(p);
 }
 __asm__(
 ".text\n"
@@ -638,7 +761,10 @@ static inline __attribute__((always_inline)) u32 og_photo_q(void) {
 u32 z63p_g10(u64 page,u32 word) {
     if(!page||z63g_phase(page,G10)!=Z63_LIVE||z63g_phase(page,2u)!=Z63_LIVE||!og_photo_q())return 1u;
     u32 want=og_want_rule(page,word);
-    if(og_st(page)[OG_KIND]==want&&og_st(page)[OG_ACTIVE]==(want!=0u)&&!og_st(page)[OG_MPLAN])return 1u;
+    {   u32 active=og_st(page)[OG_ACTIVE];
+        __atomic_thread_fence(__ATOMIC_ACQUIRE);   /* kind/rows/width published before OG_ACTIVE */
+        if(og_st(page)[OG_KIND]==want&&active==(want!=0u)&&!og_st(page)[OG_MPLAN])return 1u;
+    }
     if(!og_photo_q())return 1u;
     og_latch(page,want,0);
     if(!want&&og_st(page)[OG_SYNC_STATE])og_sync(page,0);   /* lowered: tables with it (the post-fix never lowers them) */

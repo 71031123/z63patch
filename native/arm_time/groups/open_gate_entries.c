@@ -563,6 +563,14 @@ u64 g10_hv_show(OG_ARGS) {
 #else
     u32 i0=HV_ROW_INDEX0,b0=HV_ROW0;
 #endif
+#ifdef Z63_OG_HEVC10
+    /* Unhide each row group only on its own file type: the 8-bit rows 0x3109..0x310B (index 12) on
+     * H.265 8-bit (2), the 10-bit rows 0x311A..0x311C (index 36) on H.265 10-bit (3). Without this a
+     * 2 or 3 file type unhid BOTH groups and listed 3840x2560 30p/25p/24p twice. The large-class
+     * HV_ROW_INDEXL guard above already gates the two-class rows on HV_FILE_TYPE10. */
+    if(i0==HV_ROW_INDEX0&&z63g_ld32(Z63_SLOT_FILE_TYPE)!=HV_FILE_TYPE)return stock_ent_row_state(OG_PASS);
+    if(i0==HV_ROW_INDEX10&&z63g_ld32(Z63_SLOT_FILE_TYPE)!=HV_FILE_TYPE10)return stock_ent_row_state(OG_PASS);
+#endif
     if((u32)a2==1u&&(u32)a1-i0<HV_N&&hv_shown(p,a0)) {
         u32 id=z63g_ld32(ENT_ROWS+44u*(u32)a1+0x18u),j=hv_row(id);
         if(j==(u32)a1-i0&&hv_row_base(id)==b0&&hv_slot(a0,id,j))a2=0;

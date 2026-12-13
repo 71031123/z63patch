@@ -48,11 +48,42 @@ u64 stock_hv_nctg_w(u64,u64,u64,u64,u64,u64,u64,u64);     /* 0x40706F18 NCTG wid
 #define HV_REC50        0xa02b5fc78ull         /* id 0x50 record of the mode-2 table (+0x280) */
 #define HV_SLOT_WORD    (HV_REC50+8u)
 #define HV_SLOT_STOCK   0x009f3400u
-#define HV_SLOT_OPEN    0x00bb5600u
+#define HV_SLOT_OPEN    0x00c70000u
 #define HV_COUNT_STOCK  5u
 #define HV_COUNT_OPEN   4u
 #define HV_BASE_WORD    0xa04150358ull         /* id 0x50 base (written by the mode-2 layout walk) */
 #define HV_POOL50       0xa032dda70ull         /* pool table 0xA032DB770 + 0x50 * 0x70 */
+#define HV_POOL_OBJECT 0xa0324d4a8ull
+u64 stock_pool_destroy(u64,u64,u64,u64,u64,u64,u64,u64);
+u64 stock_pool_init(u64,u64,u64,u64,u64,u64,u64,u64);
+static __attribute__((noinline)) void og_pool50_reinit(u32 k2) {
+    u64 p50=HV_POOL_OBJECT;
+    u32 want_stride=k2?0x00c70000u:0x009f3400u;
+    u32 want_total=k2?0x031c0000u:0x031c0400u;
+    u64 base=z63g_ld64(p50);
+    /* "+8" is the pool's own stride x slots word. Checking the stride alone was not enough:
+     * after the first Open Gate session the stride is already 0xC70000 while the slots are
+     * still the stock 5, so the stride test said "nothing to do", the pool kept
+     * 5 x 0xC70000 = 0x3E30000 against a 0x31C0400 pool, and the next reservation overflowed.
+     * Compare the product as well, so a pool whose stride and slots disagree is rebuilt. */
+    if(base&&!in8(HV_FLAG)&&!in8(p50+0x5ec0u)&&z63g_ld32(HV_MODE)==2u&&
+       z63g_ld32(p50+0x5e3cu)==1u&&
+       (z63g_ld32(p50+0xcu)!=want_stride||z63g_ld32(p50+0x8u)!=want_total)&&
+       z63g_ld64(p50+0x5e10u)==p50+0x5e10u&&z63g_ld32(p50+0x5e50u)==0u) {
+        u32 cfg[8]={
+            z63g_ld32(p50+0x5e38u),
+            want_total,
+            want_stride,
+            k2?4u:5u,
+            (u32)base,(u32)(base>>32),
+            1u,z63g_ld32(p50+0x10u)
+        };
+        if(stock_pool_destroy(0x50u,0,0,0,0,0,0,0)&1u) {
+            (void)stock_pool_init((u64)(uintptr_t)cfg,0x50u,0,0,0,0,0,0);
+        }
+    }
+}
+
 static u32 hv_node_ok(u32 h) {
     if(((h>>16)&0xffu)!=0x50u||(h&0xffffu)>=10u)return 0;
     u64 n=z63g_ld64(HV_POOL50+8u+8u*(h&0xffffu));
@@ -71,8 +102,18 @@ static void hv_clear(u64 p) {
 }
 static u32 hv_wanted(u64 p,u64 cfg,u32 count) {
     if(z63g_phase(p,G10)!=Z63_LIVE||z63g_phase(p,Z63S_G2)!=Z63_LIVE||og_st(p)[OG_KIND])return 0;
-    if(count!=HV_COUNT_STOCK||!cfg||z63g_ld32(HV_MODE)!=2u)return 0;
-    if(z63g_ld64(z63g_ld64(HV_TABLE2)+0x280u)!=HV_REC50||z63g_ld32(HV_SLOT_WORD)!=HV_SLOT_STOCK)return 0;
+    /* The count must be the stock 5 on the FIRST entry, and it is 4 on every later one: the
+     * pool keeps the Open Gate stride after the view session ends (og_unsync runs only when the
+     * whole Open Gate mode is left, not when LiveView is re-entered), so the framework's own
+     * reservation call arrives with count 4 while the stride is already 0xC70000.
+     * Demanding 5 every time made the adapter sit out every re-entry: the pool was left at
+     * stride 0xC70000 with the stock 5 slots, 5 x 0xC70000 = 0x3E30000 overflows the
+     * 0x31C0400 pool, the reservation failed, and the ACT it had taken never came back, so
+     * og_replan_ok refused every re-plan from then on and the screen stayed black until the
+     * battery was pulled. Accepting 4 as well is what C2.00's adapter does: it rewrites a1 to 4
+     * whenever the Open Gate kind holds, without requiring the incoming count to be 5. */
+    if((count!=HV_COUNT_STOCK&&count!=HV_COUNT_OPEN)||!cfg||z63g_ld32(HV_MODE)!=2u)return 0;
+    if(z63g_ld64(z63g_ld64(HV_TABLE2)+0x280u)!=HV_REC50||(z63g_ld32(HV_SLOT_WORD)!=HV_SLOT_STOCK&&z63g_ld32(HV_SLOT_WORD)!=HV_SLOT_OPEN))return 0;
     if(z63g_ld32(cfg+0x3a4u)==5u)return 0;                       /* units 5: not this ring */
     if(hv_slots()>=Z63_OG_HEVC_NONE)return 0;
 #ifdef Z63_OG_HEVCL
@@ -95,19 +136,27 @@ static u32 hv_wanted(u64 p,u64 cfg,u32 count) {
 u64 g10_hv_resv(OG_ARGS) {
     u64 p=z63g_page();
     u32 ph=p?z63g_phase(p,G10):0;
-    if(!ph||hv_ld8(HV_FLAG))return stock_hv_resv(OG_PASS);
+    if(hv_ld8(HV_FLAG))return stock_hv_resv(OG_PASS);
+    if(!ph){og_pool50_reinit(0u);return stock_hv_resv(OG_PASS);}
     hv_clear(p);
     z63g_dmb();
-#ifdef Z63_OG_HEVCL
-    u32 c=hv_wanted(p,a0,(u32)a1);
-    if(!c||!og_fix_enter(p))return stock_hv_resv(OG_PASS);
-#else
-    if(!hv_wanted(p,a0,(u32)a1)||!og_fix_enter(p))return stock_hv_resv(OG_PASS);
-#endif
+    /* C2.00's adapter decides from the PLAN KIND and nothing else. The gate used to be hv_wanted()
+     * alone, and hv_wanted() demands !OG_KIND: now that H.265 3:2 is a real plan kind that test can
+     * never pass, so the adapter fell through to og_pool50_reinit(0) and left the live pool on the
+     * stock five-slot ring while og_sync_tables had already put the TENC record to 0xC70000 x 4 --
+     * 5 x 0xC70000 = 0x3E30000 against a 0x31C0000 pool. The plan kind short-circuits it; hv_wanted
+     * still gates the preview window, where no kind is latched yet. */
+    u32 k=og_plan_kind(p);
+    u32 c=(k==2u||k==7u)?(k==7u?2u:1u):hv_wanted(p,a0,(u32)a1);
+    if(!c){og_pool50_reinit(0u);return stock_hv_resv(OG_PASS);}
+    if(!og_fix_enter(p))return stock_hv_resv(OG_PASS);
+    og_pool50_reinit(1u);
+    if(z63g_ld32(HV_POOL_OBJECT+0xcu)!=HV_SLOT_OPEN){og_fix_leave(p);return stock_hv_resv(OG_PASS);}
+    u32 saved_slot=z63g_ld32(HV_SLOT_WORD);
     *(volatile u32 *)(uintptr_t)HV_SLOT_WORD=HV_SLOT_OPEN;
     z63g_dmb();
     u64 r=stock_hv_resv(a0,HV_COUNT_OPEN,a2,a3,a4,a5,a6,a7);
-    *(volatile u32 *)(uintptr_t)HV_SLOT_WORD=HV_SLOT_STOCK;
+    *(volatile u32 *)(uintptr_t)HV_SLOT_WORD=saved_slot;
     z63g_dmb();
     u32 h=z63g_ld32(HV_HANDLE);
     if((r&1u)&&hv_ld8(HV_FLAG)==1u&&h&&hv_node_ok(h)) {
@@ -179,6 +228,41 @@ u64 g10_hv_pair(OG_ARGS) {
 #define HVL_WC          0x12c01800u
 static void hvl_put32(u64 a,u32 v){*(volatile u32 *)(uintptr_t)a=v;}
 #endif
+static u32 og_yuv_scale(u64 a1,u32 off_sz,u32 off_s,u32 s10,u32 s8u,u32 s8c,
+                        u32 h0,u32 h1,u32 th_full,u32 th_half) {
+    u32 s=og_ld16(a1+off_s),sz=z63g_ld32(a1+off_sz);
+    if((s==s10||s==s8u)&&(sz==s*h0||sz==s*h1)) {
+        *(volatile u32 *)(uintptr_t)(a1+off_sz)=s*th_full;
+        return 1u;
+    }
+    if((s==s10||s==s8c)&&(sz==s*(h0>>1)||sz==s*(h1>>1))) {
+        *(volatile u32 *)(uintptr_t)(a1+off_sz)=s*th_half;
+        return 1u;
+    }
+    return 0u;
+}
+static void hv_yuv_fix(u64 a1) {
+    if(a1) {
+        u32 w=og_ld16(a1+46u)&0x7fffu,raw_h=og_ld16(a1+48u),h=raw_h&0x3fffu;
+        if(w==3840u&&(h==2160u||h==2176u)) {
+            u32 hit=og_yuv_scale(a1,32u,36u,5120u,3840u,4096u,2160u,2176u,2560u,1280u);
+            hit|=og_yuv_scale(a1,40u,44u,5120u,3840u,4096u,2160u,2176u,2560u,1280u);
+            if(hit)*(volatile u16 *)(uintptr_t)(a1+48u)=(u16)((raw_h&0xc000u)|2560u);
+        } else if(w==3840u&&h==1088u&&(z63g_ld32(a1+88u)&0xffffu)==1088u) {
+            u32 hit=og_yuv_scale(a1,32u,36u,5120u,3840u,4096u,2160u,2176u,2560u,1280u);
+            hit|=og_yuv_scale(a1,40u,44u,5120u,3840u,4096u,2160u,2176u,2560u,1280u);
+            if(hit) {
+                *(volatile u16 *)(uintptr_t)(a1+48u)=(u16)((raw_h&0xc000u)|1280u);
+                *(volatile u32 *)(uintptr_t)(a1+88u)=(z63g_ld32(a1+88u)&0xffff0000u)|1280u;
+            }
+        } else if(w==1920u&&(h==1080u||h==1088u)) {
+            u32 hit=og_yuv_scale(a1,32u,36u,2560u,1920u,2048u,1080u,1088u,1280u,640u);
+            hit|=og_yuv_scale(a1,40u,44u,2560u,1920u,2048u,1080u,1088u,1280u,640u);
+            if(hit)*(volatile u16 *)(uintptr_t)(a1+48u)=(u16)((raw_h&0xc000u)|1280u);
+        }
+    }
+}
+
 u64 g10_hv_reg(OG_ARGS) {
     u64 p=z63g_page();
 #ifdef Z63_OG_HEVCL
@@ -192,26 +276,8 @@ u64 g10_hv_reg(OG_ARGS) {
         return stock_hv_writer(OG_PASS);
     }
 #endif
-    if(a1&&HV_ON4(p)&&og_ld16(a1+0x30u)==0x870u&&og_ld16(a1+0x24u)==0xf00u&&z63g_ld32(a1+0x20u)==0x7e9000u) {
-        *(volatile u32 *)(uintptr_t)(a1+0x20u)=0x960000u;
-        *(volatile u32 *)(uintptr_t)(a1+0x28u)=0x500000u;
-        *(volatile u16 *)(uintptr_t)(a1+0x30u)=0xa00u;
-    }
-#ifdef Z63_OG_HEVC10
-    /* 10-bit (w19 != 0 at 0x40CC5544): stride 0x1400, +0x20 0xA8C000 (0x1400 x 2160) and +0x28
-     * 0x546000 (0x1400 x 1080) -> 0x1400 x 2560 and 0x1400 x 1280. */
-    else if(a1&&HV_ON4(p)&&og_ld16(a1+0x30u)==0x870u&&og_ld16(a1+0x24u)==0x1400u&&z63g_ld32(a1+0x20u)==0xa8c000u) {
-        *(volatile u32 *)(uintptr_t)(a1+0x20u)=0xc80000u;
-        *(volatile u32 *)(uintptr_t)(a1+0x28u)=0x640000u;
-        *(volatile u16 *)(uintptr_t)(a1+0x30u)=0xa00u;
-    }
-#endif
+    if(HV_ON4(p))hv_yuv_fix(a1);
     return stock_hv_writer(OG_PASS);
-}
-static u32 hv_bld_size(u32 v) {
-    if(v==0xa8c000u||v==0xaa0000u)return 0xc80000u;
-    if(v==0x7e9000u||v==0x7f8000u)return 0x960000u;
-    return 0;
 }
 u64 g10_hv_bld(OG_ARGS) {
     u64 p=z63g_page();
@@ -236,14 +302,7 @@ u64 g10_hv_bld(OG_ARGS) {
         return stock_hv_writer(OG_PASS);
     }
 #endif
-    if(a1&&HV_ON4(p)) {
-        u32 h=z63g_ld32(a1+0x30u),s=z63g_ld32(a1+0x20u),d=hv_bld_size(z63g_ld32(a1+0x28u));
-        if((h==0x870u||h==0x880u)&&(s==0x440000u||s==0x550000u)&&d) {
-            *(volatile u32 *)(uintptr_t)(a1+0x20u)=s==0x440000u?0x500000u:0x640000u;
-            *(volatile u32 *)(uintptr_t)(a1+0x28u)=d;
-            *(volatile u32 *)(uintptr_t)(a1+0x30u)=0xa00u;
-        }
-    }
+    if(HV_ON4(p))hv_yuv_fix(a1);
     return stock_hv_writer(OG_PASS);
 }
 
@@ -431,7 +490,7 @@ __attribute__((noinline)) static void hv_short_restore(u64 w,u32 icon0,u32 step)
  * `colour` nonzero: also the text colour (0x40409F64, as stock's own text tiles set it). */
 #ifdef Z63_OG_HEVCL
 /* (two-class stage: l 3 for the large class's icons and texts, else 0) */
-__attribute__((noinline)) static void hv_short_show(u64 p,u64 w,u32 v0,u32 step,u32 colour,u32 l) {
+__attribute__((minsize)) __attribute__((noinline)) static void hv_short_show(u64 p,u64 w,u32 v0,u32 step,u32 colour,u32 l) {
 #else
 __attribute__((noinline)) static void hv_short_show(u64 p,u64 w,u32 v0,u32 step,u32 colour) {
 #endif
@@ -537,7 +596,7 @@ static u32 hv_lv_index(u32 v,u32 icon0){return v==icon0?0u:v==icon0-4u?1u:v==ico
 /* (two-class stage: the large class's icons ascend: k 0..2 of icon0 + 4k) */
 static u32 hvl_lv_index(u32 v,u32 icon0){return v==icon0?0u:v==icon0+4u?1u:v==icon0+8u?2u:3u;}
 #endif
-__attribute__((noinline)) static void hv_lv_show(u64 p,u64 w,u32 colour) {
+__attribute__((minsize)) __attribute__((noinline)) static void hv_lv_show(u64 p,u64 w,u32 colour) {
     if(!w||z63g_ld32(w+0xcu)!=1u)return;
 #ifdef Z63_OG_HEVCL
     u32 v=z63g_ld32(w+8u),l=hv_slot_class()==HV_CLASS_LARGE?3u:0u,j=l?hvl_lv_index(v,HVL_TILE_ICON0):hv_lv_index(v,HV_TILE_ICON0);

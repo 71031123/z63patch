@@ -393,3 +393,53 @@ u64 z63_g11_redirect(u64 kind,u64 r,u64 y,u64 x3,u64 x4,u64 entry,u64 x6,u64 x7)
     return ret;
 }
 #endif
+
+/* ---- H.265 3:2 playback: the surface size and the resource case (C2.00's g10_pb_dims and
+ * g10_pb_rescase) ----
+ * Logically G10's, installed from here because G10's 64 KiB code slot cannot hold them. They use
+ * the gate API only: z63g_page() first on every path (the wrapper rule), z63g_phase(p, 10) for
+ * G10's phase, z63g_peer_state(p, Z63_STATE_G10) for the latch byte G10 writes. Nothing moved.
+ *
+ * A 3840 x 2560 clip this patch recorded is played back against a stock 3840 x 2160 preparation:
+ *   0x40CF942C (C2.00's 0x40CF941C) prepares the playback surface -- its height word is rewritten
+ *      from 2160 to 2560 at 0xA032E847E (pair 0xA032E847C/E). The whole structure sits 0x4000 above
+ *      C2.00's 0xA032E4444, which C2.01's own dims writer proves address for address.
+ *   0x40D04D88 (C2.00's 0x40D04D78) maps (w, h) to a resource case; its stock body answers only 8K
+ *      (7680 x 4320 -> 1) and hands the width back otherwise, so a 3:2 surface fell through to the
+ *      1080p default. Answer case 2.
+ * The four BL words that reach them are byte-identical to C2.00's (0x94000435 / 0x94000018 /
+ * 0x94002877 / 0x940023EC): sites and targets both moved 0x10, which is how they were identified. */
+#define G11_OG_LATCH    0x38u          /* G10 state +0x38: the 64-bit play latch (kind << 40) */
+#define G11_OG_CURRENT  0xa04881950ull /* current record: media id at +0, loaded byte at +0x14 */
+#define G11_OG_DIMS_W   0xa032e847cull /* the pair: width, then height at +2 */
+#define G11_OG_DIMS_H   0xa032e847eull
+#define G11_OG_PAIR_4K  0x08700f00u    /* 3840 | 2160 << 16, what stock prepares */
+#define G11_OG_TEN      10u            /* the group whose phase and latch these follow */
+
+u64 stock_g11_pb_dims(u64,u64,u64,u64,u64,u64,u64,u64);    /* 0x40CF942C playback dims writer */
+u64 stock_g11_pb_rescase(u64,u64,u64,u64,u64,u64,u64,u64); /* 0x40D04D88 playback (w,h) -> res_case */
+
+/* C2.00's og_pb_is_h265_og, the same test: the latch must be valid (bit 32), carry an H.265 3:2
+ * kind, still name the record being played (its media id, G10 state +0x38 low half, equals the
+ * media id of the current record) and that record must be loaded (+0x14). Without the id test a
+ * stale latch from the file viewed before would rewrite the surface of whatever plays next. */
+static u32 g11_og_playing(u64 p) {
+    u64 l=*(volatile const uint64_t *)(uintptr_t)(z63g_peer_state(p,Z63_STATE_G10)+G11_OG_LATCH);
+    u32 k=(u32)((l>>40)&0xffu);
+    if(!((l>>32)&1u)||k!=2u)return 0;
+    if((u32)l!=z63g_ld32(G11_OG_CURRENT))return 0;
+    return *(volatile const uint8_t *)(uintptr_t)(G11_OG_CURRENT+0x14u)?k:0u;
+}
+
+u64 z63_g11_pb_dims(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7) {
+    u64 p=z63g_page();
+    u64 r=stock_g11_pb_dims(a0,a1,a2,a3,a4,a5,a6,a7);
+    if(p&&z63g_phase(p,G11_OG_TEN)&&g11_og_playing(p)&&z63g_ld32(G11_OG_DIMS_W)==G11_OG_PAIR_4K)
+        *(volatile uint16_t *)(uintptr_t)G11_OG_DIMS_H=2560u;
+    return r;
+}
+u64 z63_g11_pb_rescase(u64 a0,u64 a1,u64 a2,u64 a3,u64 a4,u64 a5,u64 a6,u64 a7) {
+    u64 p=z63g_page();
+    if(p&&z63g_phase(p,G11_OG_TEN)&&(u32)a0==3840u&&(u32)a1==2560u)return 2u;
+    return stock_g11_pb_rescase(a0,a1,a2,a3,a4,a5,a6,a7);
+}

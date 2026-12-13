@@ -281,8 +281,10 @@ u64 g10_plan(OG_ARGS) {
     /* H.265 3:2 session (open_gate_hevc.h): the UHD movie plan (path 6, record 0xA0298ECA0) gets
      * the 6K rows 4040 and the open block, as the N-RAW 6K apply, inside the same hold. No N-RAW
      * latch exists in such a session (the reservation required none), so nothing else is due. */
-    if(selects&&og_plan_path(spec)==6u&&result==OG_REC6&&hv_on(p)) {
+    if(selects&&og_plan_path(spec)==6u&&result==OG_REC6&&hv_preview(p)) {
         if(!og_fix_enter(p))return result;
+        og_sync(p,0);
+        if(og_st(p)[OG_SYNC_STATE]&OG_SYNC_FOREIGN){og_fix_leave(p);return result;}
         if(og_ld16(OG_REC6+6)==6064u&&og_row_mixed(OG_REC6+2)&&og_row_mixed(OG_REC6+0x19e)&&
            og_row_mixed(OG_REC6+0x1f4)&&og_block_mixed(OG_REC6+0x202)) {
             og_rec6_rows(4040);og_put_block(OG_REC6+0x202,OG_BLOCK_OPEN);
@@ -393,10 +395,10 @@ u64 g10_sens(OG_ARGS) {
     u64 result=stock_og_memcpy(OG_PASS);
     if(!ph||dst!=OG_SENS_COPY2||a2!=0x78u||!og_fix_enter(p))return result;
     u32 s,k=og_hold_kind(p,&s);
-#ifdef Z63_OG_HEVC
-    if(!k&&hv_on(p))k=6u;                               /* the H.265 3:2 session copies the same 6K record */
-#endif
-    if(k==6u&&src==OG_REC6+0x19cu) {
+    /* C2.00 lists the H.265 kinds next to the N-RAW one instead of rewriting k to 6: the 6K record
+     * is the one both of them copy, so (k==6 || k==2 || k==7) is the condition the working C2.00
+     * build uses. Rewriting k to 6 hid 2 and 7 from the rest of this adapter. */
+    if((k==6u||k==2u||k==7u)&&src==OG_REC6+0x19cu) {
         if(og_ld16(OG_SENS_COPY1+6)==6064u&&og_row_mixed(OG_SENS_COPY1+2)&&og_row_mixed(OG_SENS_COPY2+2)&&
            og_row_mixed(OG_SENS_COPY2+0x58)&&og_block_mixed(OG_SENS_COPY2+0x66)) {
             *(volatile u16 *)(uintptr_t)(OG_SENS_COPY1+2)=4040;
@@ -489,6 +491,13 @@ u64 g10_ee00(OG_ARGS) {
     u32 ph=p?z63g_phase(p,G10):0;
     u64 result=stock_og_leaf_ee00(OG_PASS);
 #ifdef Z63_OG_HEVC
+    if(ph&&hv_preview(p)&&og_apart(in,out)&&!in8(in)&&in32(in,0x14)==1u&&
+       in32(in,0x24)-3u>1u&&in32(in,0xc)==4u&&in32(in,4)==3u&&
+       !in32(in,0x2c)&&in8(in+0x28)&&in32(in,0x20)==2u) {
+        *(volatile u16 *)(uintptr_t)out=5760u;
+        *(volatile u16 *)(uintptr_t)(out+2u)=3840u;
+        return result;
+    }
     /* H.265 3:2 session: the selector-2 path with +0xC == 4 and +0x1C != 1 writes (5760, 3240)
      * (0x4105EFB0); its rows become 3840 (the 3:2 window of the same width). */
 #ifdef Z63_OG_HEVCL
@@ -526,3 +535,83 @@ u64 g10_cls(OG_ARGS) {
     if(in32(in,0)!=5u||in32(in,4)-4u<3u)return result;
     return 8u;                      /* as "mov w0,#8": upper half zero */
 }
+
+#ifdef Z63_OG_HEVC
+u64 stock_og_lv_mode(OG_ARGS);
+u64 stock_og_fe_mode(OG_ARGS);
+u64 g10_lv_mode(OG_ARGS) {
+    u64 p=z63g_page(),cfg=a0;
+    u32 ph=p?z63g_phase(p,G10):0;
+    u64 result=stock_og_lv_mode(OG_PASS);
+    u32 k=ph&&hv_preview(p)?2u:0u;
+    if((k==2u||k==7u)&&cfg&&in32(cfg,0x390u)==4u&&in8(cfg+0xcu)) {
+        u32 ft=in32(cfg,0x3a4u),sz=in32(cfg,0x394u);
+        if(k==2u&&(u32)result==3u&&(ft==2u||ft==3u)&&sz==2u&&!in32(cfg,0x380u))return 6u;
+        if(k==7u&&(u32)result==2u&&ft==3u&&sz==7u)return 5u;
+    }
+    return result;
+}
+/* C2.00 ISP front-end mode selector at BL 0x40F76E98 / 0x40F79200 -> 0x4105E40C(in):
+ * Companion to g10_lv_mode: in H.265 Open Gate standby LV ([in+0x2c]!=0, FX [in+0x1c]==4),
+ * stock returns 5 (6064x1140) instead of 3 (6064x3432 -> 6064x4040). Upgrade 5 -> 3 so
+ * sens.lv_geom, d980, and all ISP front-end tables stay 100% lockstep with sensor 6064x4040. */
+u64 g10_fe_mode(OG_ARGS) {
+    u64 p=z63g_page(),in=a0;
+    u32 ph=p?z63g_phase(p,G10):0;
+    u64 result=stock_og_fe_mode(OG_PASS);
+    u32 k=ph&&hv_preview(p)?2u:0u;
+    if((k==2u||k==7u)&&in&&(u32)result==5u&&in32(in,0x1cu)==4u&&in8(in+0x2cu)) {
+        u32 sz=in32(in,0x24u);
+        if((k==2u&&sz==2u&&!in32(in,0x3cu))||(k==7u&&sz==7u))return 3u;
+    }
+    return result;
+}
+u64 g10_sz_h265_4k(OG_ARGS) {
+    u64 p=z63g_page();
+    u32 ph=p?z63g_phase(p,G10):0;
+    u64 result=stock_og_memcpy(OG_PASS);
+    u32 k=(ph&&a0&&(u32)a2==0xcu)?(hv_preview(p)?2u:0u):0u;
+    if(k!=2u&&k!=7u)return result;
+    u64 rec=a0-0x38u;
+    u32 rw=og_ld16(rec),rh=og_ld16(rec+2u),rw2=og_ld16(rec+38u),rw3=og_ld16(rec+40u),rh2=og_ld16(rec+42u);
+    if(k==2u&&rw==3840u&&(rh==2160u||rh==2560u)&&rw2==3840u&&rw3==3840u&&(rh2==2160u||rh2==2560u)) {
+        *(volatile u16 *)(uintptr_t)(rec+2u)=2560u;
+        *(volatile u16 *)(uintptr_t)(rec+42u)=2560u;
+        if(og_ld16(rec+12u)==6048u&&og_ld16(rec+14u)==3402u&&
+           og_ld16(rec+16u)==5760u&&og_ld16(rec+18u)==3240u) {
+            *(volatile u16 *)(uintptr_t)(rec+14u)=4032u;
+            *(volatile u16 *)(uintptr_t)(rec+18u)=3840u;
+            if(og_ld16(rec+22u)==14u)*(volatile u16 *)(uintptr_t)(rec+22u)=4u;
+            if(og_ld16(rec+26u)==3402u)*(volatile u16 *)(uintptr_t)(rec+26u)=4032u;
+        }
+        if(og_ld16(rec+30u)==306u)*(volatile u16 *)(uintptr_t)(rec+30u)=362u;
+        if(og_ld16(rec+34u)==14u)*(volatile u16 *)(uintptr_t)(rec+34u)=4u;
+        if(og_ld16(rec+50u)==306u)*(volatile u16 *)(uintptr_t)(rec+50u)=362u;
+        if(og_ld16(rec+54u)==306u)*(volatile u16 *)(uintptr_t)(rec+54u)=362u;
+    }
+    return result;
+}
+
+#endif
+
+#ifdef Z63_OG_HEVC
+u64 stock_og_sz_e170(OG_ARGS);
+__attribute__((used)) u64 g10_hv_value(u32 stock,u32 open) {
+    u64 p=z63g_page();
+    return p&&z63g_phase(p,G10)==Z63_LIVE&&z63g_phase(p,2u)==Z63_LIVE&&
+           !og_st(p)[OG_KIND]&&hv_slots()<Z63_OG_HEVC_NONE&&
+           hv_word_chosen(z63g_acq32(OG_STORED_WORD))?open:stock;
+}
+__asm__(
+"og_tail_begin g10_t_daa0\n"
+"  mov w0,#3432\n"
+"  mov w1,#4040\n"
+"  bl g10_hv_value\n"
+"  mov w20,w0\n"
+"  mov w0,#3240\n"
+"  mov w1,#3840\n"
+"  bl g10_hv_value\n"
+"  str x0,[sp,#0x78]\n"
+"og_tail_end g10_t_daa0, stock_og_sz_e170\n"
+);
+#endif

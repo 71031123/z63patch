@@ -19,6 +19,6 @@ SITE = Site(
     adapter='z63_site_nraw_copy', source='native/arm_time/sites/nraw_copy.c',
     cls='A', wrapper='C', set='', rank=0, needs_q=True,
     stock_calls={'stock_nraw_copy': 0x40d22220},
-    order=(('copy', 6), ('copy', 10)),
+    order=(('copy', 6), ('copy', 10), ('copy', 15)),
     addresses=(0x40d20de8, 0x40d22184, 0x40d253cc), callee=0x40d22220,
     purpose='N-RAW rate-row copy call sites -> bl z63_site_nraw_copy (stock copy once, then G6, G10)')

@@ -61,6 +61,11 @@ Written separately from z63patch/arm_time.py and imports nothing from it. It che
 """
 import hashlib
 import json
+import os
+import os
+import os
+import os
+import os
 import struct
 import zlib
 from pathlib import Path
@@ -74,7 +79,9 @@ GUARD,GUARD_END=0x40194F00,0x40194F70
 HOOK,POLL=0x4032768C,0x403277C0
 TABLE=0x401FFE00
 POINTER=0xA028F5600
-DETECTOR=0xA0305DAA5
+CARD_SLOT=int(os.environ.get('Z63_CARD_SLOT','0'))
+if CARD_SLOT not in (0,1):raise ValueError('Z63_CARD_SLOT must be 0 or 1')
+DETECTOR=0xA0305DAA5+12*CARD_SLOT
 STAGES=('s1','s2','s3','s4','s5','s5m','s6')
 CODE_SITE=0x4059652C   # S4: bl TEXT_BIND (0x4040A1AC) in the video menu refresh
 # Absolute code addresses S3 may build (functions it calls, words it reads or writes).
@@ -165,6 +172,9 @@ def expected_guard(entry,build_id):
            '58000210 eb11021f 54000181 f0000350 f9478611 580001b0 eb11021f 540000e1 '
            'd53be030 d53be011 d37cee31 eb11021f 54000043').split()
     words=[int(x,16) for x in fixed]
+    words[0]=0xD2800000|((DETECTOR&0xFFFF)<<5)|16
+    words[1]=0xF2A00000|(((DETECTOR>>16)&0xFFFF)<<5)|16
+    words[2]=0xF2C00000|(((DETECTOR>>32)&0xFFFF)<<5)|16
     at=GUARD+4*len(words)
     words.append(0x14000000|(((entry-at)>>2)&0x3FFFFFF))       # b z63_entry
     words.append(0x14000000|(((POLL-(at+4))>>2)&0x3FFFFFF))     # b original poll

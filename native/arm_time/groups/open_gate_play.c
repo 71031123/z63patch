@@ -68,20 +68,36 @@ u64 stock_og_pb_table(u64,u64,u64,u64,u64,u64,u64,u64);    /* 0x408088AC film cl
 u64 stock_og_pb_lookup(u64,u64,u64,u64,u64,u64,u64,u64);   /* 0x4081F9DC (id, &file, &information) */
 u64 stock_og_pb_release(u64,u64,u64,u64,u64,u64,u64,u64);  /* 0x408A9258 (file) */
 u64 stock_og_pb_kind(u64,u64,u64,u64,u64,u64,u64,u64);     /* 0x40808BE8 (record, 0): file kind */
+/* The H.265 3:2 playback hooks (C2.00's g10_pb_dims at 0x40CF941C, here 0x40CF942C, and
+ * g10_pb_rescase at 0x40D04D78, here 0x40D04D88) live in group 11 now, precapture.c, because G10's
+ * 64 KiB code slot cannot hold them: they are installed as group 11 records
+ * (z63patch/gate_groups/precapture.py). They read this group's play latch
+ * (Z63_STATE_G10 + OG_PLAY_LATCH) through z63g_peer_state, so nothing else moved. */
 
 static inline u32 og_pb_ld16(u64 a){return *(volatile const u16 *)(uintptr_t)a;}
 static inline u32 og_pb_ld8(u64 a){return *(volatile const u8 *)(uintptr_t)a;}
 /* The active sizes an open-gate file reports (its information record, the film getters). */
 static inline u32 og_pb_active(u32 w,u32 h){return w==6048u&&h==4032u?6u:w==4032u&&h==2688u?4u:0u;}
+/* The H.265 3:2 coded size (C2.00's og_pb_active_h265, its 4.8K pair omitted: s7-all2 has no
+ * Z63_OG_HEVCL, so no 4800 x 3200 clip can exist and the branch would be dead). Without this the
+ * clip classifier only knew N-RAW, the play latch never carried an H.265 kind, and the playback
+ * adapters below sat out -- playback then asked the stock decoder for a 2160-row 16:9 surface for a
+ * 2560-row 3:2 clip and hung. */
+static inline u32 og_pb_active_h265(u32 w,u32 h){return w==3840u&&h==2560u?2u:0u;}
 
-/* 6 or 4 when the file with this id is an open-gate N-RAW file, else 0. The lookup's file
- * object is released as the stock callers do (old og_pb_file). */
-__attribute__((noinline)) static u32 og_pb_file(u32 id) {
+/* 6 or 4 when the file with this id is an open-gate N-RAW file, 2 when it is the H.265 3:2 clip
+ * (file kind 2 or 3 at 3840 x 2560, C2.00's second arm), else 0. The lookup's file object is
+ * released as the stock callers do (old og_pb_file). */
+__attribute__((noinline,minsize)) static u32 og_pb_file(u32 id) {
     u64 out[2]={0,0};              /* [0] file object, [1] information record */
     u32 k=0;
     if(stock_og_pb_lookup(id,(u64)(uintptr_t)&out[0],(u64)(uintptr_t)&out[1],0,0,0,0,0)&1u) {
         u64 info=out[1];
-        if(info&&((z63g_ld32(info+4)>>20)&7u)==OG_PB_N_KIND)k=og_pb_active(og_pb_ld16(info+0xc),og_pb_ld16(info+0xe));
+        if(info) {
+            u32 fk=(z63g_ld32(info+4)>>20)&7u;
+            u32 w=og_pb_ld16(info+0xc),h=og_pb_ld16(info+0xe);
+            k=fk==OG_PB_N_KIND?og_pb_active(w,h):((fk==2u||fk==3u)?og_pb_active_h265(w,h):0u);
+        }
     }
     if(out[0])stock_og_pb_release(out[0],0,0,0,0,0,0,0);
     return k;
@@ -90,13 +106,15 @@ __attribute__((noinline)) static u32 og_pb_file(u32 id) {
 /* Kind of a clip from its attribute record (old og_pb_clip): N-RAW (+0x23C = 0x31) at an
  * open-gate active or coded size, or the 1920 x 1080 proxy (+0x23C = 2) whose maker note names an
  * open-gate N-RAW main movie. */
-static u32 og_pb_clip(u64 a) {
+__attribute__((minsize)) static u32 og_pb_clip(u64 a) {
     u32 codec=z63g_ld32(a+0x23c),w=z63g_ld32(a),h=z63g_ld32(a+4);
     if(codec==0x31u) {
         u32 k=og_pb_active(w,h);
         if(k)return k;
         return w==6060u&&h==4040u?6u:w==4040u&&h==2692u?4u:0u;
     }
+    /* H.265 3:2: file kind code 3 (C2.00's classifier branch). */
+    if(codec==3u)return og_pb_active_h265(w,h);
     if(codec!=2u||w!=1920u||h!=1080u)return 0;
     if(og_pb_ld16(OG_PB_NCTG+0xa0)!=2u||og_pb_ld16(OG_PB_NCTG+0xa4)!=1920u||og_pb_ld16(OG_PB_NCTG+0xa6)!=1080u||
        og_pb_ld16(OG_PB_NCTG+0xfa)!=1u||og_pb_ld16(OG_PB_NCTG+0xfc)!=0x31u)return 0;
@@ -106,12 +124,27 @@ static void og_pb_put_latch(u64 p,u64 v) {
     __atomic_store_n((u64 *)(uintptr_t)(p+Z63_STATE_G10+OG_PB_LATCH),v,__ATOMIC_RELEASE);
     og_put8(p,OG_PLAY_LATCH,(u32)(v>>40)&0xffu);
 }
+/* The kind of the H.265 3:2 clip being played is in og_pb_put_latch's OG_PLAY_LATCH mirror byte
+ * (G10 alone writes it). C2.00 read the whole 64-bit latch and re-checked the media id because G7's
+ * fit reads it; the playback adapter below only has to answer "is the latched clip 3:2", and G10's
+ * slot is full, so the test is inlined there. */
 
-/* ---- setup: 4 BL call sites of 0x40747DBC(media, object) ---- */
+/* ---- setup: 4 BL call sites of 0x40747DBC(media, object) ----
+ * After the stock setup succeeds the object still carries the stock playback case in its +0x10
+ * word (u32 index 4): 0x0b, the "raster size not in the video table" case the stock decoder then
+ * never finishes preparing for a 2560-row stream -- this is the press-play hang. C2.00 rewrote
+ * 0x0b to 2 (the ordinary 3:2 movie case) when the object is a movie (index 2 == 1) at
+ * 3840 x 2560 (C2.00 also had 4800 x 3200 -> 0; s7-all2 has no Z63_OG_HEVCL so no such clip can
+ * exist and that arm is omitted). Decided on the object's own dims, never on the setting. */
 u64 g10_pb_setup(OG_ARGS) {
     u64 p=z63g_page();
     if(p&&z63g_phase(p,G10)&&a1==OG_PB_OBJECT)og_pb_put_latch(p,0);
-    return stock_og_pb_setup(OG_PASS);
+    u64 r=stock_og_pb_setup(OG_PASS);
+    if(p&&z63g_phase(p,G10)&&(r&1u)&&a1) {
+        volatile u32 *obj=(volatile u32 *)(uintptr_t)a1;
+        if(obj[2]==1u&&obj[4]==0xbu&&og_pb_ld16(a1+0xcu)==3840u&&og_pb_ld16(a1+0xeu)==2560u)obj[4]=2u;
+    }
+    return r;
 }
 
 /* ---- the asm thunks' C halves ---- */
@@ -122,7 +155,7 @@ __attribute__((used,noinline)) u32 g10_pb_phase(void) {
 }
 /* Capture: after the stock getter. request: {u32 media, u32, u64 attribute record}; object: the
  * setup's x19. Only for the main object while the phase taken before the call still holds. */
-__attribute__((used,noinline)) void g10_pb_latch(u64 request,u64 object,u32 before) {
+__attribute__((used,noinline,minsize)) void g10_pb_latch(u64 request,u64 object,u32 before) {
     u64 p=z63g_page();
     if(!before||!p||z63g_phase(p,G10)!=before||object!=OG_PB_OBJECT||!request)return;
     u32 media=z63g_ld32(request);
@@ -131,17 +164,27 @@ __attribute__((used,noinline)) void g10_pb_latch(u64 request,u64 object,u32 befo
     og_pb_put_latch(p,k?(u64)media|1ull<<32|(u64)k<<40:0u);
 }
 /* Film: after the stock table call. Returns {x0, x19}: (0, w19 with the twin height) for an
- * open-gate N-RAW record, else (the stock result, w19 unchanged). */
+ * open-gate N-RAW record, (0, w19 with 2160) for the H.265 3:2 record, else (the stock result,
+ * w19 unchanged). The H.265 arm is C2.00's: for a file kind 2 or 3 at 3840 x 2560 the classifier's
+ * own dims compares must see the 16:9 twin height 2160, i.e. the clip is classified as the movie
+ * it is, not as an unknown-size record. C2.00's 4800 x 3200 arm (-> 3024) is omitted: s7-all2 has
+ * no Z63_OG_HEVCL, so that clip cannot exist. */
 struct og_pb_pair{u64 x0,x19;};
-__attribute__((used,noinline)) struct og_pb_pair g10_pb_film_c(u64 record,u64 result,u64 width,u64 height,u32 before) {
+__attribute__((used,noinline,minsize)) struct og_pb_pair g10_pb_film_c(u64 record,u64 result,u64 width,u64 height,u32 before) {
     struct og_pb_pair out={result,height};
     u32 k=og_pb_active((u32)width&0xffffu,(u32)height&0xffffu);
-    if(!k||!before||!record)return out;
+    u32 hk=k?0u:og_pb_active_h265((u32)width&0xffffu,(u32)height&0xffffu);
+    if((!k&&!hk)||!before||!record)return out;
     u64 p=z63g_page();
     if(!p||z63g_phase(p,G10)!=before)return out;
-    if((u32)stock_og_pb_kind(record,0,0,0,0,0,0,0)!=OG_PB_N_KIND)return out;
-    out.x0=0;
-    out.x19=(height&~0xffffull)|(k==6u?3402u:2268u);
+    u32 fk=(u32)stock_og_pb_kind(record,0,0,0,0,0,0,0);
+    if(k&&fk==OG_PB_N_KIND) {
+        out.x0=0;
+        out.x19=(height&~0xffffull)|(k==6u?3402u:2268u);
+    } else if(hk&&(fk==2u||fk==3u)) {
+        out.x0=0;
+        out.x19=(height&~0xffffull)|2160u;
+    }
     return out;
 }
 
@@ -200,7 +243,7 @@ OG_PB_SAVE
 );
 
 /* ---- composer aspect class: 15 BL to 0x407E0558, 2 BL to 0x407E05E4 ---- */
-static u64 og_pb_class_fix(u64 p,u32 ph,u64 image,u64 r) {
+__attribute__((minsize)) static u64 og_pb_class_fix(u64 p,u32 ph,u64 image,u64 r) {
     if(!ph||(u32)r!=1u||!image||z63g_phase(p,G10)!=ph)return r;
     return og_pb_file(z63g_ld32(image))?0u:r;
 }
@@ -216,6 +259,10 @@ u64 g10_pb_class_t(OG_ARGS) {
     u64 r=stock_og_pb_class_t(OG_PASS);
     return og_pb_class_fix(p,ph,a0,r);
 }
+
+/* ---- H.265 3:2 playback surface size and resource case ----
+ * Both hooks are installed from group 11 (precapture.c) because G10's 64 KiB slot is full; see the
+ * comment above the stock declarations. */
 
 /* ---- paused-movie preview: shared site pb_preview, role pre, G10 first (G7 after) ----
  * Old z63_og_pb_preview (R-PLAY-1): 0x408250C8(request, source). Kind 2 is the full-page paused

@@ -182,10 +182,18 @@ static inline __attribute__((always_inline)) uint32_t og_rule_chosen(const volat
     uint32_t d=((word>>24)^settings_crc((word>>8)&65535u))&255u;
     if(!d)return 0;                                     /* bit 20 clear, or an older plain bit 20 (before the binding) */
 #ifdef Z63_OG_HEVC
-    if(z63_og_hevc_find(d)<Z63_OG_HEVC_NONE)return 0;  /* an H.265 3:2 binding is never an N-RAW open-gate choice */
+    /* C2.00 has no guard here at all: an H.265 3:2 binding flows straight into og_rule_slots(),
+     * which reads the file type itself. C2.01 added a flat rejection, and that is what made
+     * og_rule_slots()'s H.265 branches unreachable -- og_stored_kind() was 0 for every H.265
+     * choice, so g10_replan latched 0, og_plan_kind() never returned 2 or 7, and H.265 3:2 stayed on
+     * the reservation-gated hv_preview/hv_on path with its hv_word_chosen file-type test. Keep the
+     * N-RAW half of the guard (an H.265 binding is still not an N-RAW choice, so the N-RAW path is
+     * unchanged) and let it through under an H.265 file type, where og_rule_slots() decides. */
+    if(z63_og_hevc_find(d)<Z63_OG_HEVC_NONE&&*(volatile const uint32_t *)(uintptr_t)OG_SLOT_FILE_TYPE==6u)return 0;
 #endif
 #ifdef Z63_OG_HEVCL
-    if(!((word>>20)&1u))return 0;                       /* nor is the large-class form (bit 20 clear) */
+    /* likewise only under N-RAW: under an H.265 file type og_rule_slots() decides by the slots. */
+    if(!((word>>20)&1u)&&*(volatile const uint32_t *)(uintptr_t)OG_SLOT_FILE_TYPE==6u)return 0;
 #endif
     if(!v.open_gate)return d<<8|2u;
     return d<<8|(uint32_t)!og_rule_stale(g,d);
@@ -193,10 +201,58 @@ static inline __attribute__((always_inline)) uint32_t og_rule_chosen(const volat
 /* The slots part: file type N-RAW (6), native N-RAW size 6 or 4, rate 4..8 (59.94/50/30/25/24p)
  * -> the size, else 0. */
 static inline __attribute__((always_inline)) uint32_t og_rule_slots(void) {
-    if(*(volatile const uint32_t *)(uintptr_t)OG_SLOT_FILE_TYPE!=6u)return 0;
-    uint32_t size=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F4E,rate=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F50;
-    if(size!=6u&&size!=4u)return 0;
-    return rate>=4u&&rate<=8u?size:0u;
+    uint32_t ft=*(volatile const uint32_t *)(uintptr_t)OG_SLOT_FILE_TYPE;
+    if(ft==6u) {
+        uint32_t size=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F4E,rate=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F50;
+        if(size!=6u&&size!=4u)return 0;
+        return rate>=4u&&rate<=8u?size:0u;
+    }
+    /* H.265 3:2, exactly as C2.00's rule has it: file type 3 (H.265 10-bit) lends the 5.4K size 7 as
+     * kind 7 (4800x3200, 30/25/24p) and the UHD size 2 as kind 2; file type 2 (H.265 8-bit) lends
+     * UHD size 2 as kind 2. C2.01 used to return 0 for both and drove H.265 through a private
+     * hv_preview path instead. That path only acted while it held the TENC pool and a reservation
+     * handle, so when those did not line up every geometry hook quietly stayed stock and the camera
+     * black-screened on entry. Reading the kind from the slots is what makes H.265 3:2 a plan kind
+     * like N-RAW, with the same latch, the same tables and the same applier behind it.
+     * The H.265 8-bit pair is setting_slots.h's Z63_SLOT_KEY_0F3F / 0F40; the 10-bit pair is
+     * open_gate_hevc.h's HV_SLOT_SIZE10 / HV_SLOT_RATE10 (0xA03F0EFCC / 0xA03F0EFD0). Both were
+     * confirmed against the device: the 8-bit pair read back size 2, rate 6 (UHD 30p). */
+#ifndef Z63_SLOT_KEY_0F41
+#define Z63_SLOT_KEY_0F41 0xa03f0efccull            /* H.265 10-bit frame size slot */
+#endif
+#ifndef Z63_SLOT_KEY_0F42
+#define Z63_SLOT_KEY_0F42 0xa03f0efd0ull            /* H.265 10-bit frame rate slot */
+#endif
+/* The 8-bit pair. setting_slots.h defines these too, but a part that includes open_gate.h without
+ * it (desqueeze.c) would not compile, so they are guarded here as well, with the same values. */
+#ifndef Z63_SLOT_KEY_0F3F
+#define Z63_SLOT_KEY_0F3F 0xa03f0efc4ull            /* H.265 8-bit frame size slot */
+#endif
+#ifndef Z63_SLOT_KEY_0F40
+#define Z63_SLOT_KEY_0F40 0xa03f0efc8ull            /* H.265 8-bit frame rate slot */
+#endif
+#ifdef Z63_OG_HEVC
+    /* Only a build that carries the H.265 encoder hooks may latch an H.265 kind: the playback
+     * part in open_gate_play.c is compiled everywhere and keys on the latch, so without this the
+     * other stages would recognise H.265 3:2 clips they cannot have recorded. */
+    if(ft==3u) {
+        uint32_t size=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F41,rate=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F42;
+        if(size==2u&&rate>=4u&&rate<=8u)return 2u;
+#ifdef Z63_OG_HEVCL
+        /* kind 7 only where the large-class encoder hooks are compiled in (g10_hv_pair_large,
+         * g10_hv_nctg_w, the REC49 surface check). C2.00 carries them in its one build; C2.01 puts
+         * them behind the s7-oghevcl stage, and s7-all2 does not have it, so latching 7 there would
+         * move the ISP to 4800x3200 against a stock encoder. */
+        if(size==7u&&rate>=6u&&rate<=8u)return 7u;
+#endif
+        return 0;
+    }
+    if(ft==2u) {
+        uint32_t size=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F3F,rate=*(volatile const uint32_t *)(uintptr_t)Z63_SLOT_KEY_0F40;
+        return size==2u&&rate>=4u&&rate<=8u?2u:0u;
+    }
+#endif
+    return 0;
 }
 /* The kind g10_replan latches in movie view (LIVE, readiness 1) for this stored word: 0 while a plan
  * post-fix marked a foreign record field (OG_PLAN_MARK), else the rule above. Pure (no marks). */

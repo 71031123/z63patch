@@ -44,6 +44,13 @@ CLASS_T_SITES = (0x407F4678, 0x407FB5C0)
 FILM_SITE = 0x407E9A4C
 OBJECT, CURRENT, NCTG = 0xA04881A70, 0xA04881950, 0xA047FA6A0
 LATCH = 0x38                       # G10 state offset of the u64 play latch (+0x10: kind mirror)
+# C2.00's two H.265-only playback hooks, at C2.01's addresses. Both stock entries moved +0x10
+# (C2.00 0x40CF941C / 0x40D04D78): the C2.01 image keeps a 4-instruction stub at the C2.00
+# address and the real body follows. The four BL words that reach them are byte-identical in
+# both builds, which is what identifies them as the same hooks.
+# C2.00's two H.265-only playback hooks now live in group 11 (precapture.py): G10's 64 KiB code
+# slot cannot hold them. Their addresses, and the reason they are where they are, are recorded
+# there.
 STOCK_CALLS = {'stock_og_pb_setup': SETUP, 'stock_og_pb_attr': ATTR, 'stock_og_pb_class': CLASS,
                'stock_og_pb_class_t': CLASS_T, 'stock_og_pb_table': FILM_TABLE, 'stock_og_pb_lookup': LOOKUP,
                'stock_og_pb_release': RELEASE, 'stock_og_pb_kind': KIND}
@@ -69,6 +76,7 @@ def _records():
             '(old site 0x407E05E4)')
     add(FILM_SITE, FILM_TABLE, 'g10_pb_film', 'film classifier table call: bl 0x408088AC -> bl g10_pb_film (an open-gate N-RAW '
         'record gets class 3 / 4 through the stock dims compares: x0 0, w19 low half the stock twin height; old site 0x407E9A44)')
+    # C2.00's two H.265-only playback hooks are group 11's records now (precapture.py).
     return tuple(out)
 
 

@@ -35,7 +35,7 @@ CORE_LO, CORE_END = 0x401A0000, 0x401A5000
 CARD = (0x401A5000, 0x401A6000)
 CARD_SECTION = '.text.z63card'
 POOL = (0x401A6000, 0x401F6000)       # assets 0x401A6000, feature code 0x401B6000, open-gate tables 0x401F0000
-TEST_SLOT = (0x401EE000, 0x401F0000)  # test-only groups; never in a recipe
+TEST_SLOT = (0x401EE000, 0x401EE000)  # G14/G15 own 0x401EE000..0x401F0000  # test-only groups; never in a recipe
 TABLE, TABLE_END = 0x401F6000, 0x401FFC00
 MAX_RECORDS = 800
 # Fixed state-page map whatever the composition.
@@ -45,7 +45,8 @@ INFRASTRUCTURE, MARKER = 0, 1
 # Migration-plan numbering: ids 2-10.
 PLAN_IDS = {2: 'shared settings and menu', 3: 'indicators', 4: 'ProRes', 5: 'H.265', 6: 'N-RAW',
             7: 'desqueeze', 8: 'log recording', 9: 'view assist and playback', 10: 'open gate',
-            11: 'RAW pre-capture', 12: 'N-Log High ISO NR', 13: 'black level flicker fix'}
+            11: 'RAW pre-capture', 12: 'N-Log High ISO NR', 13: 'black level flicker fix',
+            14: 'full Chinese vector font', 15: 'native diagnostic probe'}
 # Reserved per group, so that groups written in parallel never collide (core-owned; a
 # group author never edits these tables). A group's slot lies inside its reserved range and its
 # feature state inside its reserved bytes. Ids 14-15 are for test-only groups (TEST_SLOT, any
@@ -53,11 +54,13 @@ PLAN_IDS = {2: 'shared settings and menu', 3: 'indicators', 4: 'ProRes', 5: 'H.2
 # reservation (G10's code ends near 0x401E6790) and its state from the top of the core reserve.
 # Changing a reservation is a core change, never part of a group.
 PLAN_SLOTS = {MARKER: (0x401B6000, 0x401B7000), 2: (0x401B7000, 0x401BC000), 3: (0x401BC000, 0x401BF000),
-              4: (0x401BF000, 0x401C1000), 5: (0x401C5000, 0x401C7000), 6: (0x401C7000, 0x401CB000),
+              4: (0x401BF000, 0x401C1000), 5: (0x401C5000, 0x401C7000), 6: (0x401C7000, 0x401CA000),
               7: (0x401CB000, 0x401D0000), 8: (0x401D0000, 0x401D8000), 9: (0x401D8000, 0x401DC000),
               10: (0x401DC000, 0x401EC000), 11: (0x401EC000, 0x401EE000),
               12: (0x401C2000, 0x401C4000),   # G12 code from the unused top of G4's former reservation
-              13: (0x401C1000, 0x401C2000)}   # G13 code from the last unused page of G4's reservation (G4's slot ends at 0x401C1000)
+              13: (0x401C1000, 0x401C2000),   # G13 code from the last unused page of G4's reservation (G4's slot ends at 0x401C1000)
+              14: (0x401CA000, 0x401CB000),
+              15: (0x401EE000, 0x401F0000)}
 # Feature-state registry: fixed offsets inside the 368 bytes at +0x840.
 # G2 holds its save block (save_api.h, Z63_STATE_G2 + 0x30..0x44) and its menu state; the
 # video-menu rows stay inside 0x000..0x840 (48 rows). G3 and G5 hold none; G6 and G8 hold
@@ -65,17 +68,18 @@ PLAN_SLOTS = {MARKER: (0x401B6000, 0x401B7000), 2: (0x401B7000, 0x401BC000), 3: 
 # table in the top 128 bytes of the former reserve; 0x910..0x920 is the core reserve (test-only
 # groups use it). A group reads another group's state only through z63g_peer_state().
 PLAN_STATE = {2: (0x840, 112), 4: (0x8B0, 8), 6: (0x9A0, 8), 7: (0x8B8, 16), 8: (0x9A8, 8), 9: (0x8C8, 8), 10: (0x8D0, 64),
-              11: (0x920, 128)}
-STATE_RESERVE = (0x910, 0x920)
+              11: (0x920, 128), 14: (0x910, 8), 15: (0x918, 8)}
+STATE_RESERVE = (0x910, 0x910)
 # Asset ranges (read-only data placed outside the code slot, sections ".z63asset.<lo hex>"): the
 # old-layout addresses, so the existing asset builders port directly.
 # G8's range holds its log tables (0x401B4000) and, from 0x401B5500, the four Log live-view PNGs that
 # G3's extension table rows 0x7015..0x7018 point at (GATE_LOG_ICONS). G9's is
 # the last 4 KiB of its reserved code slot (its curve tables decode as branches in a code slot).
-PLAN_ASSETS = {2: ((0x401A6000, 0x401AA000),), 3: ((0x401AC000, 0x401B0000),),
+PLAN_ASSETS = {2: ((0x401A6000, 0x401AB000),), 3: ((0x401AC000, 0x401B0000),),
                8: ((0x401B4000, 0x401B6000),), 9: ((0x401DB000, 0x401DC000),),
-               10: ((0x401F0000, 0x401F6000),),
-               12: ((0x401C4000, 0x401C5000), (0x401AB000, 0x401AC000), (0x401B0000, 0x401B4000))}
+               10: ((0x401F0000, 0x401F0100), (0x401F1000, 0x401F6000)),
+               12: ((0x401C4000, 0x401C5000), (0x401AB000, 0x401AC000), (0x401B0000, 0x401B4000)),
+               15: ((0x401F0100, 0x401F1000),)}
 # G12: asset above its slot; upper half of the former reserve; G2's unused second range
 GATE_LOG_ICONS = 0x401B5500                         # G8 derived asset: S-Log3 and Log3G10 fill/outline PNGs
 # Text-slot registry (the stock TEXT_STORE pool has 300 slots, 0..299). A scan of the resolved
@@ -102,7 +106,8 @@ OG_HEVC10_DEFINE = '-DZ63_OG_HEVC10'
 # row, size 7). Built with all three defines. Its page labels use text slots 296..298 of the reserve.
 OG_HEVCL_STAGE = 's7-oghevcl'
 OG_HEVCL_DEFINE = '-DZ63_OG_HEVCL'
-TEXT_SLOTS_OG_HEVCL = {10: ((296, 298),)}
+TEXT_SLOTS_OG_HEVCL = {}
+FLASH_TEXT_SLOTS = frozenset((250, 251, 296, 297, 298, 299))
 
 # ---- record format: one per composition ----
 # Compile-time switches that change which settings words a reader accepts or how an encoder writes
@@ -147,7 +152,7 @@ def check_record_format(groups):
 # ALL2_DEFINES, as `<name>_all2` (all2_variant). A group outside RECORD_READERS that joins the stage
 # with any of these switches becomes a reader and must carry all of them.
 ALL2_STAGE = 's7-all2'
-ALL2_DEFINES = (OG_HEVC_DEFINE, OG_HEVC10_DEFINE, OG_HEVCL_DEFINE, PRRAW_DEFINE, BL_OPTIN_DEFINE)
+ALL2_DEFINES = (OG_HEVC_DEFINE, OG_HEVC10_DEFINE, PRRAW_DEFINE, BL_OPTIN_DEFINE)
 
 
 def all2_variant(group, **changes):
@@ -887,6 +892,7 @@ def check(groups, site_map):
             rows.append(g.name)
         # Text slots.
         for slot in g.text_slots:
+            _need(slot not in FLASH_TEXT_SLOTS, f'{g.name}: text slot {slot} belongs to Flash base')
             extra = TEXT_SLOTS_OG_HEVC.get(g.id, ()) if OG_HEVC_DEFINE in g.defines and not g.test_only else ()
             if OG_HEVCL_DEFINE in g.defines and not g.test_only:
                 extra = tuple(extra) + TEXT_SLOTS_OG_HEVCL.get(g.id, ())

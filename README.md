@@ -29,10 +29,18 @@
 > [!IMPORTANT]
 > **Help fund a test camera.** Testing has started on my only Z6III, which is also my working camera, so the riskier tests can't be done on it. A dedicated test body would allow them. The goal is **$3,000**. [Support on Ko-fi](https://ko-fi.com/rdwing) or [read more](#support-the-hardware-testing).
 
+> [!NOTE]
+> **This branch is a fork's C2.01 plugin line.** It carries this fork's own C2.01 work on
+> top of `main`, built on the Flash card-loader base that lives in the separate card-loader
+> repository. The exact sources of this branch and the two payload hashes are pinned in
+> [docs/BASELINE-C201.md](docs/BASELINE-C201.md).
+
 ## Current status
 
 - v0.2.1 is installed on my own Z6III (firmware C2.01). The camera starts, and the arm file switches the patch on.
-- **Don't record in the H.265 3:2 modes.** Both 3:2 sizes, 3840×2560 and 4800×3200, can be selected on the camera, but trying to record in either locked up the live display. Don't record in these modes until this has been investigated.
+- **H.265 3:2 at 3840×2560 has been recorded and played back on a camera.** 10-bit 4K 3:2 at 30p: standby, recording, and in-camera playback of that clip. The file is a valid 10-bit HEVC clip at 3840×2560.
+- **4800×3200 is not available on this branch.** It needs the 4.8K arms, and this build does not define them; the size is selectable in upstream's build, not here.
+- **25p and 24p are not verified on a camera.** Treat them as unverified: the 30p result says nothing about them.
 - Also seen on that camera: after arming, menus sometimes show blank lines (for example in the video recording menu), which show properly after leaving the menu and opening it again, and some of the new 3:2 labels are cut off. See [known limits](docs/known-limits.md#seen-on-a-camera).
 - The table below shows current status.
 - The sensor setting behind the [black level flicker fix](docs/features/black-level.md) was measured on my own Z6III as a temporary setting that the camera forgets at power off. Nothing was flashed for that test.
@@ -51,7 +59,7 @@ There is one build, and it contains every feature marked 🟢 or 🟡 below. Fea
 | | Feature | What you get | Status |
 | :---: | --- | --- | --- |
 | 🟢 | **[Open gate RAW](docs/features/open-gate.md)** | Full-sensor 3:2 N-RAW at 6048×4032 (6K) and 4032×2688 (4K), each at 60p, 50p, 30p, 25p and 24p, chosen as a frame size in the menu or the i-menu, with a 3:2 view and AF area | Selection, live view and AF work; short 3:2 test clips have the correct size and rate information. Whether the sensor can read the full height at 60p and 50p can only be shown on a camera |
-| 🟡 | **[Open gate H.265](docs/features/h265-open-gate.md)** | 3:2 recording in H.265: 3840×2560 in 8-bit and 10-bit, and 4800×3200 in 10-bit, at 30p, 25p and 24p. Experimental | **On my camera, trying to record in either 3:2 size locked up the live display: don't record in these modes until this has been investigated.** In the emulator, one short clip at each size recorded with the right size in the file. At 4800×3200 the emulated camera froze after recording in 2 of 20 runs, cause unknown |
+| 🟡 | **[Open gate H.265](docs/features/h265-open-gate.md)** | 3:2 recording in H.265: 3840×2560 in 8-bit and 10-bit, and 4800×3200 in 10-bit, at 30p, 25p and 24p. Experimental | On this branch, 3840×2560 at 30p records and plays back on a camera (10-bit); 25p/24p unverified; 4800×3200 not enabled. Upstream's build reported the live display locking up when recording either 3:2 size, and in its emulator the emulated camera froze after recording at 4800×3200 in 2 of 20 runs; neither is what this branch shows at 3840×2560 30p |
 | 🟡 | **[ProRes 422 grades](docs/features/prores-grades.md)** | HQ, Standard, LT and Proxy instead of HQ only | Menus and indicators work; the emulator can't record ProRes, so this needs a real camera |
 | 🟡 | **[ProRes RAW quality](docs/features/prores-raw-quality.md)** | Standard ProRes RAW next to the stock HQ, for smaller files. Experimental | The menu page works and the camera asks its encoder for the chosen grade; the emulator can't record ProRes RAW, so this needs a real camera |
 | 🟢 | **[H.265 bitrate tiers](docs/features/h265-quality.md)** | 100%, 60%, 45%, 30% and 20% of the stock bitrate | Test recordings set Nikon's encoder to the chosen bitrate (checked at 100% and 60%) |

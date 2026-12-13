@@ -143,6 +143,14 @@ def link_group(g, compiler='clang', assets=None, stock=None):
     directory and force-included; it never reaches the repository or a recipe."""
     with tempfile.TemporaryDirectory(prefix='z63-gate-') as t:
         defines = ['-fno-optimize-sibling-calls', *g.defines]
+        if A.CARD_SLOT:
+            defines.append(f'-DZ63_CARD_SLOT={A.CARD_SLOT}')
+        if A.CARD_SLOT:
+            defines.append(f'-DZ63_CARD_SLOT={A.CARD_SLOT}')
+        if A.CARD_SLOT:
+            defines.append(f'-DZ63_CARD_SLOT={A.CARD_SLOT}')
+        if A.CARD_SLOT:
+            defines.append(f'-DZ63_CARD_SLOT={A.CARD_SLOT}')
         if g.id and not g.movie_publish:
             defines.append('-DZ63_EFFECTIVE_ENTRY')    # R-G10-0: its reads take the movie-entry word
         if g.stock_header:
@@ -399,6 +407,22 @@ def header_g10(groups):
     require(len(caps) <= 1, 'more than one nraw_budget pass cap')
     if caps:
         out.append(f'#define Z63_NRAW_BUDGET_CAP {caps[0]}')
+    if A.CARD_SLOT:
+        out.append(f'#define Z63_CARD_SLOT {A.CARD_SLOT}')
+    if any(g.id == 15 for g in groups):
+        out.append('#define Z63_G15_POLL 1')
+    if A.CARD_SLOT:
+        out.append(f'#define Z63_CARD_SLOT {A.CARD_SLOT}')
+    if any(g.id == 15 for g in groups):
+        out.append('#define Z63_G15_POLL 1')
+    if A.CARD_SLOT:
+        out.append(f'#define Z63_CARD_SLOT {A.CARD_SLOT}')
+    if any(g.id == 15 for g in groups):
+        out.append('#define Z63_G15_POLL 1')
+    if A.CARD_SLOT:
+        out.append(f'#define Z63_CARD_SLOT {A.CARD_SLOT}')
+    if any(g.id == 15 for g in groups):
+        out.append('#define Z63_G15_POLL 1')
     return out
 
 
@@ -414,7 +438,12 @@ def compile_core(groups, contributors, site_map, records, hooks, compiler='clang
     # instead of through a Z63_STOCK veneer: those names are externals; a veneer's name is defined
     # in the object and so never resolved here.
     stock = {k: v for n in contributors for k, v in site_map[n].stock_calls.items()}
-    code, sections, symbols, relocations = link(raw, base=GG.CORE_LO, end=GG.CORE_END, externals={**stock, **hooks}, slots=slots)
+    extra_ext = {}
+    if group_symbols:
+        for syms in group_symbols.values():
+            if 'z63_g15_poll' in syms:
+                extra_ext['z63_g15_poll'] = int(syms['z63_g15_poll']['va'], 16)
+    code, sections, symbols, relocations = link(raw, base=GG.CORE_LO, end=GG.CORE_END, externals={**stock, **hooks, **extra_ext}, slots=slots)
     require(int(symbols['z63_entry']['va'], 16) == GG.CORE_LO, 'z63_entry is not first')
     require(GG.CORE_LO + len(code) <= GG.CORE_END, 'gate core ends above 0x401A5000')
     card = bytes(slots[GG.CARD_SECTION][2]) if len(slots[GG.CARD_SECTION]) == 3 else b''
@@ -453,6 +482,19 @@ def records(image, groups, site_map, contributors, core_symbols, group_symbols):
                 rows.append(dict(kind=s.kind, cls=s.cls, address=at, old=old, new=new, tx=0,
                                  groups=sum(1 << gid for gid, _ in members), set=s.set, rank=s.rank_of(at), wrapper=s.wrapper,
                                  needs_q=s.needs_q, all_or_none=False, owner=f'site {name}', purpose=s.purpose))
+        stock_base = {}
+        menu_abi = None
+        if g.id == 2:
+            from .gate_groups import menu as menu_abi
+            if menu_abi.SETUP_ABI is not None:
+                stock_base = {
+                    menu_abi.SETUP_ROWS: menu_abi.SETUP_ROWS_STOCK,
+                    menu_abi.SETUP_EVENTS: menu_abi.SETUP_EVENTS_STOCK,
+                    menu_abi.SETUP_COUNT: 50,
+                    menu_abi.SETUP_ENTRY: menu_abi.SETUP_ENTRY_STOCK,
+                    menu_abi.SETUP_REFRESH: menu_abi.SETUP_REFRESH_STOCK,
+                    menu_abi.SUB_ENTRY: menu_abi.SUB_ENTRY_STOCK,
+                }
         for r in g.records:
             if r.kind == 'data16':
                 stock = struct.unpack('<H', image.read(r.address, 2))[0]
@@ -463,7 +505,10 @@ def records(image, groups, site_map, contributors, core_symbols, group_symbols):
             else:
                 stock = image.words(r.address, 1)[0]
                 new = A.branch(r.address, int(group_symbols[g.name][r.symbol]['va'], 16), r.link)
-            require(stock == r.old, f'{g.name}: stock word at {r.address:#x} is {stock:#x}, not {r.old:#x}')
+            expected_stock = (stock_base[r.address]
+                              if (menu_abi is not None and r.address in stock_base and r.old == menu_abi.BASELINE[r.address])
+                              else r.old)
+            require(stock == expected_stock, f'{g.name}: stock word at {r.address:#x} is {stock:#x}, not {expected_stock:#x}')
             setname = r.set if r.set == GG.VIDEO_MENU_SET else f'{g.name}.{r.set}' if r.set else ''
             rows.append(dict(kind=r.kind, cls=r.cls, address=r.address, old=r.old, new=new, groups=1 << g.id, tx=r.tx,
                              set=setname, rank=r.rank, wrapper=r.wrapper,

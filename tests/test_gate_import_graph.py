@@ -48,7 +48,7 @@ GATE_MODULES = {'z63patch'} | {'z63patch.' + name for name in (
     'gate_groups.marker', 'gate_groups.menu', 'gate_groups.nlognr', 'gate_groups.nraw', 'gate_groups.open_gate',
     'gate_groups.open_gate_af', 'gate_groups.open_gate_entries', 'gate_groups.open_gate_geom',
     'gate_groups.open_gate_hevc', 'gate_groups.open_gate_imenu', 'gate_groups.open_gate_play', 'gate_groups.open_gate_rec', 'gate_groups.open_gate_view',
-    'gate_groups.precapture', 'gate_groups.prores', 'gate_groups.viewassist', 'gate_groups.sites', 'gate_groups.sites.lv_display',
+    'gate_groups.precapture', 'gate_groups.probe', 'gate_groups.prores', 'gate_groups.viewassist', 'gate_groups.zhfont', 'gate_groups.sites', 'gate_groups.sites.lv_display',
     'gate_groups.sites.lv_mask', 'gate_groups.sites.lv_window', 'gate_groups.sites.nctg_class', 'gate_groups.sites.nraw_budget', 'gate_groups.sites.nraw_copy',
     'gate_groups.sites.pb_preview', 'gate_groups.sites.prores_copy', 'gate_groups.sites.video_refresh')}
 

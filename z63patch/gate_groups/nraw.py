@@ -58,7 +58,7 @@ MENU_VALUE_OLD = bl_word(MENU_VALUE, 0x403FFCD0)    # bl 0x403FFCD0 SETTING_GET(
 GROUP = Group(
     id=6, name='nraw', title='N-RAW quality tiers',
     source='native/arm_time/groups/nraw.c',
-    slot=(0x401C7000, 0x401CB000),
+    slot=(0x401C7000, 0x401CA000),
     records=(
         Code(address=MENU_TEXT, old=MENU_TEXT_OLD, symbol='z63_g6_menu_text', link=True, cls='A', wrapper='C',
              set='menu', rank=1, needs_q=True, stores=True,

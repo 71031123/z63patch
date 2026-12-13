@@ -143,9 +143,20 @@ def _records(ten=False, large=False):
          '0x22 item 0 cleared after stock while item 1 shows the matching short 3:2 text)')
     code(RESV_BL, RESV, 'g10_hv_resv', True,
          'id 0x50 reservation call: bl 0x41046A6C -> bl g10_hv_resv (the session decision: for the stored H.265 3:2 choice, '
-         'slot word 0xBB5600 during the call and count 4; latch and handle only for the admitted four-slot reservation)')
+         'slot word 0xC70000 during the call and count 4; latch and handle only for the admitted four-slot reservation)')
+    for at, target, symbol, link in (
+            (0x4105BB18, 0x4105E708, 'g10_lv_mode', False),
+            (0x40F76EEC, 0x4105E8C8, 'g10_fe_mode', True),
+            (0x40F79254, 0x4105E8C8, 'g10_fe_mode', True),
+            (0x4105DF5C, 0x4105E170, 'g10_t_daa0', False),
+            (0x4105E24C, 0x4163B5C0, 'g10_sz_h265_4k', True)):
+        code(at, target, symbol, link, 'C2.01 true 3:2 sensor/ISP and 4K size correction')
     return tuple(out)
 
+
+STOCK_CALLS.update(stock_og_lv_mode=0x4105E708, stock_og_fe_mode=0x4105E8C8,
+                   stock_og_sz_e170=0x4105E170, stock_pool_destroy=0x40CDC2D4,
+                   stock_pool_init=0x40CDC0DC)
 
 RECORDS = _records()
 # The 10-bit stage (s7-oghevc10, built with -DZ63_OG_HEVC10 as well): the same records plus the

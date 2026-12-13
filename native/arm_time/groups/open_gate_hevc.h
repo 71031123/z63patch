@@ -40,9 +40,27 @@
 static inline u32 hv_ld8(u64 a){return *(volatile const u8 *)(uintptr_t)a;}
 static inline u32 hv_tok(u64 p){return *(volatile const u32 *)(og_st(p)+HV_TOKEN);}
 
-/* The session predicate (loads only). */
+/* The session predicate (loads only).
+ *
+ * This used to be the ONLY way in for every H.265 encoder hook, and it required all four of:
+ * a latch, the latch's handle still equal to the pool's handle, the pool flag set, and the mode
+ * word 2. Those four are the state a session holds while it owns a TENC reservation, so the hooks
+ * went quiet whenever the reservation had not been admitted yet (or had already been released)
+ * even though the camera had thoroughly decided to shoot H.265 3:2. That is what black-screened
+ * the device: the ISP geometry follows the plan kind and moved to 3:2, while the encoder hooks
+ * stayed stock at 16:9 and the pipeline never came back.
+ *
+ * C2.00's encoder hooks do not ask any of that; they ask `k == 2 || k == 7`, the plan kind. The
+ * kind is now a real kind here too (og_rule_slots returns 2 and 7), so this predicate becomes:
+ *   - the plan kind is an H.265 kind (2 or 7)  -> on, exactly like C2.00; or
+ *   - the old reservation-held form still holds -> on, for the preview window that runs before a
+ *     kind is latched (hv_preview's 0x10 path relies on it).
+ * Either way the hooks follow the setting, not the lifetime of one pool allocation. */
 static inline __attribute__((always_inline)) u32 hv_on(u64 p) {
-    if(!p||!z63g_phase(p,G10)||!og_st(p)[HV_LATCH])return 0;
+    if(!p||!z63g_phase(p,G10))return 0;
+    u32 k=og_plan_kind(p);
+    if(k==2u||k==7u)return 1u;
+    if(!og_st(p)[HV_LATCH])return 0;
     u32 t=hv_tok(p);
     return t&&z63g_ld32(HV_HANDLE)==t&&hv_ld8(HV_FLAG)==1u&&z63g_ld32(HV_MODE)==2u;
 }
@@ -139,4 +157,24 @@ __attribute__((noinline)) static u32 hv_shows(u64 p,u32 j) {
     return j<Z63_OG_HEVC_NONE&&p&&z63g_phase(p,G10)==Z63_LIVE&&z63g_phase(p,2u)==Z63_LIVE&&
            hv_slots()==j&&hv_word_chosen(z63g_acq32(OG_STORED_WORD));
 }
+/* "Is this an H.265 3:2 session". Preview may precede reservation; HEVC never publishes an N-RAW
+ * kind.
+ *
+ * It used to mean "no kind latched yet", and every hook that asks it -- g10_plan's 4040-row plan
+ * post-fix, g10_lv_mode, g10_fe_mode, g10_sz_h265_4k, g10_ee00, ogv_want and g10_ogv_stop -- went
+ * silent the moment og_rule_slots() latched an H.265 kind, because the first test is !OG_KIND.
+ * Observed on the device (build 41e416183770f477): the ISP tables went 3:2 at tick 238 while the
+ * plan record stayed at the 1/3-binned 1140 x 6064 standby mode, sens.copy1 froze and pipe_state
+ * never left 1. Worse, g10_plan's branch calls og_sync(p,0), which relied on this predicate to
+ * become og_sync_tables(p,0x10); with it false that call put the already-synced 3:2 tables back to
+ * stock. An H.265 plan kind counts as a session here too; the no-kind form stays for the window
+ * before a kind is latched. */
+static __attribute__((noinline)) u32 hv_preview(u64 p) {
+    if(!p||z63g_phase(p,G10)!=Z63_LIVE||z63g_phase(p,2u)!=Z63_LIVE)return 0;
+    u32 k=og_plan_kind(p);
+    if(k==2u||k==7u)return 1u;
+    return !og_st(p)[OG_KIND]&&!(og_st(p)[OG_SYNC_STATE]&OG_SYNC_FOREIGN)&&hv_slots()<Z63_OG_HEVC_NONE&&
+           hv_word_chosen(z63g_acq32(OG_STORED_WORD));
+}
+
 #endif
